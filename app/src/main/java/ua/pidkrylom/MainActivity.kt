@@ -242,8 +242,14 @@ class MainActivity : Activity() {
             })
             if (!done) {
                 isClickable = true
+                isFocusable = true
                 setOnClickListener {
-                    runCatching { onClick() }.onFailure { toast("Не вдалося відкрити налаштування") }
+                    // Дві хвилини Бубо не заважає в налаштуваннях
+                    prefs.setupUntil = System.currentTimeMillis() + 120_000L
+                    runCatching { onClick() }.onFailure {
+                        runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                            .onFailure { toast("Не вдалося відкрити налаштування") }
+                    }
                 }
             }
         }

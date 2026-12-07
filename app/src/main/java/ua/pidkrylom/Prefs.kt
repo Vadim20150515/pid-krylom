@@ -35,6 +35,13 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("suspended", emptySet()) ?: emptySet()
         set(v) = sp.edit().putStringSet("suspended", v).apply()
 
+    /** До цього часу дитина з батьками вмикає дозволи — налаштування не блокуємо */
+    var setupUntil: Long
+        get() = sp.getLong("setup_until", 0L)
+        set(v) = sp.edit().putLong("setup_until", v).apply()
+
+    fun inSetup(): Boolean = System.currentTimeMillis() < setupUntil
+
     fun clearChild() {
         sp.edit().remove("token").remove("child_name").remove("code").remove("rules").remove("mode").apply()
     }

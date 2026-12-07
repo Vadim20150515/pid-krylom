@@ -222,6 +222,7 @@ class GuardService : AccessibilityService() {
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != packageName) currentPkg = pkg
+            if (pkg in SETTINGS && prefs.inSetup()) return
             if (pkg != packageName && pkg !in ALWAYS_ALLOWED && pkg !in callApps && phoneLock() != null) {
                 showLock()
                 return
@@ -331,6 +332,7 @@ class GuardService : AccessibilityService() {
     private fun protectSettings() {
         // Хвилина на завершення налаштування, щоб не заважати одразу після увімкнення
         if (System.currentTimeMillis() - connectedAt < 60_000L) return
+        if (prefs.inSetup()) return
         if (!rules.linked || !Usage.isAdminActive(this) || !Usage.hasUsageAccess(this)) return
         val root = rootInActiveWindow ?: return
         val found = root.findAccessibilityNodeInfosByText(getString(R.string.app_name))
