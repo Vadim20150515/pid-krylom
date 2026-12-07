@@ -27,7 +27,7 @@
     apps: [], sites: [], events: [], requests: [],
     authMode: params.get("mode") === "reg" ? "reg" : "login",
     regName: params.get("name") || "", regRole: params.get("role") === "mom" ? "mom" : "dad",
-    authMsg: "", add: null, lock: null, confirmDelete: false, busy: false, animate: true
+    authMsg: "", add: null, lock: null, pin: null, guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
   };
 
   // ---------- Допоміжні ----------
@@ -97,8 +97,14 @@
     if (!curChild()) S.cur = S.children.length ? S.children[0].id : null;
     await loadRequests();
     await loadChild();
+    var hp = await sb.rpc("parent_has_pin");
+    S.hasPin = hp.error ? true : !!hp.data;
     S.animate = true;
     render();
+    // Перший вхід — коротка екскурсія
+    var seen = false;
+    try { seen = localStorage.getItem("pk_guide_seen") === "1"; } catch (e) {}
+    if (!seen) { S.guide = { step: 0 }; renderModal(); }
   }
 
   async function loadRequests() {
@@ -119,7 +125,7 @@
   }
 
   async function refresh() {
-    if (!S.user || S.add || S.lock) return;
+    if (!S.user || S.add || S.lock || S.pin || S.guide) return;
     var a = document.activeElement;
     if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return;
     var c = await sb.from("children").select("*").order("created_at");
@@ -208,7 +214,7 @@
   function render() {
     if (!S.user) return renderAuth();
     var roleLabel = S.profile && S.profile.role === "mom" ? "Мама" : "Тато";
-    who.innerHTML = '<span class="muted" style="font-size:15px">' + esc(roleLabel + " " + ((S.profile && S.profile.name) || "")) + '</span><button class="btn small" data-act="logout">Вийти</button>';
+    who.innerHTML = '<button class="btn small" data-act="guide">Як це працює?</button><span class="muted" style="font-size:15px">' + esc(roleLabel + " " + ((S.profile && S.profile.name) || "")) + '</span><button class="btn small" data-act="logout">Вийти</button>';
 
     var k = curChild();
     var anim = S.animate ? " fade-in" : "";
@@ -230,6 +236,9 @@
           (t[0] === "overview" && nReq ? '<span class="badge">' + nReq + "</span>" : "") + "</button>";
       }).join("") + "</nav>";
     }
+    h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">Код батьків</b>' +
+      '<span class="muted" style="font-size:13px">' + (S.hasPin ? "Створено. Його вводять на телефоні дитини, щоб дозволити новий додаток або вимкнути контроль." : "Ще не створено. Придумайте свій код, щоб давати дозволи дитині.") + "</span>" +
+      '<button class="btn small' + (S.hasPin ? "" : " primary") + '" data-act="pin-start">' + (S.hasPin ? "Змінити код" : "Створити код") + "</button></div>";
     h += '</aside><section class="content' + anim + '">';
 
     if (!k) {
@@ -263,16 +272,17 @@
     var list = reqsFor(k.id);
     if (!list.length) return "";
     var h = '<div class="card stack" style="border:1px solid #F2C46B;background:rgba(255,246,229,.9)"><h3 style="font-size:17px">Запити дитини (' + esc(k.name) + ')<span class="badge">' + list.length + "</span></h3>";
+    if (!S.hasPin) h += '<div class="warn">Щоб дитина могла ввести код на своєму телефоні, спершу <button class="btn small" data-act="pin-start">створіть код батьків</button></div>';
     list.forEach(function (r) {
       h += '<div class="req" style="padding-top:12px;border-top:1px solid #F5E1BC">';
       if (r.kind === "install") {
         h += "<div><b>" + esc(r.label || r.package) + "</b> — новий додаток, чекає вашого дозволу</div>" +
           (r.message ? '<div style="background:#fff;border-radius:10px;padding:10px 12px">' + esc(k.name) + " пише: «" + esc(r.message) + "»</div>" : (r.asked ? '<div class="muted">Дитина просить дозволу.</div>' : "")) +
-          '<div class="muted" style="font-size:14px">Можете натиснути кнопку або сказати дитині код:</div><div class="code-chip">' + esc(fmtCode(r.code)) + "</div>" +
+          '<div class="muted" style="font-size:14px">Натисніть «Дозволити» тут або введіть свій код батьків на телефоні дитини.</div>' +
           '<div class="row"><button class="btn ok" data-act="req-yes" data-id="' + r.id + '">Дозволити</button><button class="btn" data-act="req-no" data-id="' + r.id + '">Заборонити</button></div>';
       } else {
         h += "<div><b>" + esc(k.name) + " просить вимкнути батьківський контроль</b></div>" +
-          '<div class="muted" style="font-size:14px">Якщо згодні, скажіть дитині цей код. Після цього захист вимкнеться, а дані дитини буде видалено.</div><div class="code-chip">' + esc(fmtCode(r.code)) + "</div>" +
+          '<div class="muted" style="font-size:14px">Якщо згодні, натисніть «Вимкнути зараз» або введіть свій код батьків на телефоні дитини. Захист вимкнеться, а дані дитини буде видалено.</div>' +
           '<div class="row"><button class="btn" data-act="req-no" data-id="' + r.id + '">Відхилити</button><button class="btn danger" data-act="req-yes" data-id="' + r.id + '">Вимкнути зараз</button></div>';
       }
       h += "</div>";
@@ -280,8 +290,10 @@
     return h + "</div>";
   }
 
+  var INTROS = {"overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти.", "limits": "Загальний ліміт — скільки часу на день можна користуватися телефоном. Нічний режим блокує телефон на ніч.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
+
   function renderTab(k) {
-    var h = "";
+    var h = '<div class="muted" style="display:flex;gap:10px;align-items:flex-start;font-size:15px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4C7BD9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>' + (INTROS[S.tab] || "") + "</span></div>";
     if (S.tab === "overview") {
       h += renderRequests(k);
       var blocked = S.apps.filter(function (a) { return a.blocked; }).length;
@@ -402,7 +414,48 @@
     return new Date(now.getTime() + o.min * 60000);
   }
 
+
+  // ---------- Довідка «Як це працює?» ----------
+  var GUIDE = [
+    ["Привіт! Я Бубо", "Покажу за хвилину, як керувати телефоном дитини. Цю довідку завжди можна відкрити кнопкою «Як це працює?» угорі."],
+    ["1. Під'єднайте дитину", "Встановіть «Під Крилом» на Android-телефон дитини й оберіть «Я дитина». Бубо покаже 6 цифр. Тут натисніть «+ Додати дитину», введіть ці цифри й придумайте дитині email і пароль."],
+    ["2. Огляд і запити", "На вкладці «Огляд» видно, скільки часу дитина провела в телефоні сьогодні та в яких додатках. Тут же з'являються запити дитини: новий додаток або вимкнення контролю. Ви натискаєте «Дозволити» чи «Заборонити»."],
+    ["3. Заблокувати телефон", "Червона кнопка вгорі. Оберіть, на скільки: 15 хвилин, годину, до ранку або свій час. На телефоні дитини з'явиться «Час відпочити!», і вийти з нього не можна. Дзвонити можна завжди."],
+    ["4. Додатки", "На вкладці «Додатки» можна заблокувати будь-який додаток або дати на нього ліміт, наприклад 30 хвилин на день. Перемикач «Питати дозволу на нові додатки» не дасть відкрити нову гру без вашого «так»."],
+    ["5. Ліміти часу й сайти", "«Ліміти часу»: скільки годин на день можна користуватися телефоном і нічний режим, коли телефон спить. «Сайти»: впишіть адресу, і вона не відкриється в браузері дитини."],
+    ["6. Код батьків", "Придумайте свій код з 4–8 цифр (картка зліва). Коли ви поруч з дитиною, можете ввести його на її телефоні, щоб дозволити новий додаток або вимкнути контроль. Або скажіть його дитині, якщо довіряєте."]
+  ];
+
+  function renderGuide() {
+    var i = S.guide.step, g = GUIDE[i], last = i === GUIDE.length - 1;
+    var dots = GUIDE.map(function (_, j) {
+      return '<span style="width:' + (j === i ? 22 : 8) + 'px;height:8px;border-radius:4px;background:' + (j === i ? "#1B2A4A" : "#C9CFDA") + ';transition:width .3s"></span>';
+    }).join("");
+    setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Як це працює">' +
+      '<img src="bubo.svg" alt="" width="84" height="84" class="float" style="align-self:center">' +
+      '<h2 class="fade-in" style="font-size:22px;font-weight:800;text-align:center">' + g[0] + "</h2>" +
+      '<p class="fade-in" style="margin:0;font-size:16px;line-height:1.6;text-align:center">' + g[1] + "</p>" +
+      '<div style="display:flex;gap:6px;justify-content:center">' + dots + "</div>" +
+      '<div class="row" style="justify-content:space-between">' +
+      (i > 0 ? '<button class="btn" data-act="guide-prev">Назад</button>' : '<button class="btn" style="border:none" data-act="guide-close">Пропустити</button>') +
+      (last ? '<button class="btn primary" data-act="guide-close">Зрозуміло!</button>' : '<button class="btn primary" data-act="guide-next">Далі</button>') +
+      "</div></div></div>", "Як це працює");
+  }
+
+  function renderPin() {
+    setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Код батьків">' +
+      '<h2 style="font-size:22px;font-weight:800">' + (S.hasPin ? "Змінити код батьків" : "Створіть код батьків") + "</h2>" +
+      '<p class="muted" style="margin:0;font-size:14px">Від 4 до 8 цифр. Ви вводите його на телефоні дитини, щоб дозволити новий додаток або вимкнути батьківський контроль.</p>' +
+      '<form class="stack" id="pin-form"><div><label for="pin1">Новий код</label><input class="field code-in" id="pin1" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required autocomplete="new-password"></div>' +
+      '<div><label for="pin2">Повторіть код</label><input class="field code-in" id="pin2" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required autocomplete="new-password"></div>' +
+      '<button class="btn primary big" type="submit">Зберегти код</button></form>' +
+      '<button class="btn" style="border:none" data-act="pin-close">Скасувати</button></div></div>', "Код батьків");
+    var f = document.getElementById("pin1"); if (f) f.focus();
+  }
+
   function renderModal() {
+    if (S.guide) return renderGuide();
+    if (S.pin) return renderPin();
     if (S.lock) return renderLockModal();
     var a = S.add;
     if (!a) { modalEl.innerHTML = ""; return; }
@@ -615,6 +668,15 @@
           await loadAll(); break;
         }
         case "add-start": S.add = { step: 1 }; renderModal(); break;
+        case "guide": S.guide = { step: 0 }; renderModal(); break;
+        case "guide-next": S.guide.step++; renderModal(); break;
+        case "guide-prev": S.guide.step--; renderModal(); break;
+        case "guide-close":
+          S.guide = null; renderModal();
+          try { localStorage.setItem("pk_guide_seen", "1"); } catch (e2) {}
+          break;
+        case "pin-start": S.pin = true; renderModal(); break;
+        case "pin-close": S.pin = null; renderModal(); break;
         case "add-close": S.add = null; renderModal(); await loadAll(); break;
       }
     } catch (err) { fail(err); }
@@ -647,6 +709,17 @@
     e.preventDefault();
     try {
       if (f.id === "auth-form") return submitAuth();
+      if (f.id === "pin-form") {
+        var p1 = document.getElementById("pin1").value, p2 = document.getElementById("pin2").value;
+        if (!/^[0-9]{4,8}$/.test(p1)) { toast("Код — від 4 до 8 цифр"); return; }
+        if (p1 !== p2) { toast("Коди не збігаються"); return; }
+        var pr = await sb.rpc("parent_set_pin", { p_pin: p1 });
+        if (pr.error) return fail(pr.error);
+        if (pr.data && pr.data.error) { toast("Код — від 4 до 8 цифр"); return; }
+        S.pin = null; S.hasPin = true; renderModal(); S.animate = false; render();
+        toast("Код батьків збережено");
+        return;
+      }
       if (f.id === "site-form") {
         var input = document.getElementById("site-in");
         var d = cleanDomain(input.value);

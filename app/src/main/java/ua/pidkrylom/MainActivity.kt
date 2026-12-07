@@ -59,7 +59,11 @@ class MainActivity : Activity() {
                 val rules = Rules.fromString(prefs.rulesJson)
                 when {
                     !rules.linked -> showCode()
-                    Usage.allGranted(this) -> showDone()
+                    Usage.allGranted(this) -> {
+                        val total = PhoneLock.totalMinutes(this, Usage.todayByApp(this), Usage.homePackages(this))
+                        if (PhoneLock.reason(rules, total) != null) startActivity(Intent(this, LockActivity::class.java))
+                        showDone()
+                    }
                     else -> showPermissions()
                 }
             }
@@ -228,7 +232,7 @@ class MainActivity : Activity() {
         Ui.card(this).apply {
             addView(TextView(this@MainActivity).apply {
                 text = if (done) "✓  $title" else "$n.  $title"
-                setTextColor(if (done) Ui.GREEN else Ui.WHITE); textSize = 17f
+                setTextColor(if (done) Ui.GREEN else Ui.TEXT); textSize = 17f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             })
             addView(TextView(this@MainActivity).apply {
@@ -347,21 +351,22 @@ class MainActivity : Activity() {
                 }) { toast("Немає зв'язку з сервером") }
             })
         } else {
-            col.addView(Ui.label(this, "Запит надіслано. Попроси в батьків код з їхнього кабінету «Під Крилом» і введи його тут.", size = 14f))
-            val code = Ui.input(this, "Код від батьків", InputType.TYPE_CLASS_NUMBER).apply {
+            col.addView(Ui.label(this, "Запит надіслано батькам. Якщо вони згодні, попроси їх сказати тобі код батьків і введи його тут.", size = 14f))
+            val code = Ui.input(this, "Код батьків", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD).apply {
                 textSize = 24f; gravity = Gravity.CENTER; letterSpacing = 0.2f
             }
             col.addView(code)
             col.addView(Ui.primary(this, "Вимкнути контроль") {
                 val token = prefs.token ?: return@primary
                 val c = code.text.toString().filter { it.isDigit() }
-                if (c.length != 6) { toast("Код має 6 цифр"); return@primary }
+                if (c.length < 4) { toast("Код має щонайменше 4 цифри"); return@primary }
                 background({
                     val r = Api.confirmRemoval(token, c)
                     runOnUiThread {
                         when {
                             r.optBoolean("removed") -> finishRemoval()
                             r.optString("error") == "too_many" -> toast("Забагато спроб. Попроси батьків видалити тебе на сайті.")
+                            r.optString("error") == "no_pin" -> toast("Батьки ще не створили код батьків. Попроси їх зробити це на сайті.")
                             else -> toast("Неправильний код")
                         }
                     }

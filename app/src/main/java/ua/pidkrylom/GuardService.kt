@@ -66,6 +66,7 @@ class GuardService : AccessibilityService() {
     @Volatile private var rules = Rules(null)
     @Volatile private var usage: Map<String, Long> = emptyMap()
     private var homes: Set<String> = emptySet()
+    private var callApps: Set<String> = emptySet()
     private var currentPkg = ""
     private var lastBlockAt = 0L
     private var lastContentCheck = 0L
@@ -103,6 +104,7 @@ class GuardService : AccessibilityService() {
         rules = Rules.fromString(prefs.rulesJson)
         wasLocked = rules.isLockedNow()
         homes = Usage.homePackages(this)
+        callApps = PhoneLock.callApps(this)
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(packageReceiver, filter)
@@ -162,8 +164,9 @@ class GuardService : AccessibilityService() {
             runCatching { report(token) }
         }
         applySuspension()
+        val whole = phoneLock()
         handler.post {
-            if (lockedNow) showLock()
+            if (whole != null) showLock()
             else if (currentPkg.isNotEmpty()) enforce(currentPkg)
         }
     }
@@ -179,9 +182,9 @@ class GuardService : AccessibilityService() {
 
     private fun minutes(pkg: String): Int = ((usage[pkg] ?: 0L) / 60_000L).toInt()
 
-    private fun totalMinutes(): Int =
-        (usage.filterKeys { it != packageName && it !in homes && it !in ALWAYS_ALLOWED }
-            .values.sum() / 60_000L).toInt()
+    private fun totalMinutes(): Int = PhoneLock.totalMinutes(this, usage, homes)
+
+    private fun phoneLock(): PhoneLock? = PhoneLock.reason(rules, totalMinutes())
 
     private fun lockScreenNow() {
         if (!Usage.isAdminActive(this)) return
@@ -199,7 +202,7 @@ class GuardService : AccessibilityService() {
         val admin = Usage.adminComponent(this)
         val installed = Usage.launcherApps(this).keys
         val target = installed.filter { pkg ->
-            pkg != packageName && pkg !in homes && pkg !in ALWAYS_ALLOWED && reasonFor(pkg) != null
+            pkg != packageName && pkg !in homes && pkg !in ALWAYS_ALLOWED && pkg !in callApps && reasonFor(pkg) != null
         }.toSet()
         val prev = prefs.suspended
         val on = target - prev
@@ -219,7 +222,7 @@ class GuardService : AccessibilityService() {
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != packageName) currentPkg = pkg
-            if (rules.linked && rules.isLockedNow() && pkg != packageName && pkg !in ALWAYS_ALLOWED) {
+            if (pkg != packageName && pkg !in ALWAYS_ALLOWED && pkg !in callApps && phoneLock() != null) {
                 showLock()
                 return
             }
@@ -248,7 +251,7 @@ class GuardService : AccessibilityService() {
     }
 
     private fun reasonFor(pkg: String): String? {
-        if (pkg == packageName || pkg in ALWAYS_ALLOWED || pkg in homes) return null
+        if (pkg == packageName || pkg in ALWAYS_ALLOWED || pkg in homes || pkg in callApps) return null
         val r = rules
         if (!r.linked) return null
         if (r.isLockedNow()) return "Батьки заблокували телефон."

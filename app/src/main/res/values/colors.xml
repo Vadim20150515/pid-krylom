@@ -2,4 +2,5 @@
 <resources>
     <color name="navy">#1B2A4A</color>
     <color name="amber">#F2A541</color>
+    <color name="page">#F5F7FB</color>
 </resources>

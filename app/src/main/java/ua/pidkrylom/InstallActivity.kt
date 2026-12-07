@@ -99,15 +99,15 @@ class InstallActivity : Activity() {
     private fun showCode() {
         page { col ->
             col.addView(Ui.owl(this, 110))
-            col.addView(Ui.bubble(this, "Введи код від батьків", "Батьки бачать код для $label у своєму кабінеті «Під Крилом»."))
+            col.addView(Ui.bubble(this, "Введи код батьків", "Попроси тата чи маму ввести свій код батьків або сказати його тобі."))
             col.addView(Ui.label(this, "Код"))
-            val code = Ui.input(this, "6 цифр", InputType.TYPE_CLASS_NUMBER).apply {
+            val code = Ui.input(this, "Код батьків", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD).apply {
                 textSize = 26f; gravity = Gravity.CENTER; letterSpacing = 0.2f
             }
             col.addView(code)
             col.addView(Ui.primary(this, "Підтвердити") {
                 val c = code.text.toString().filter { it.isDigit() }
-                if (c.length != 6) { toast("Код має 6 цифр"); return@primary }
+                if (c.length < 4) { toast("Код має щонайменше 4 цифри"); return@primary }
                 val token = prefs.token ?: return@primary
                 io.execute {
                     val r = runCatching { Api.redeem(token, pkg, c) }.getOrNull()
@@ -116,6 +116,7 @@ class InstallActivity : Activity() {
                             r == null -> toast("Немає інтернету. Спробуй ще раз.")
                             r.optBoolean("ok") -> { GuardService.instance?.syncSoon(); showResult(true) }
                             r.optString("error") == "too_many" -> toast("Забагато спроб. Попроси батьків дозволити на сайті.")
+                            r.optString("error") == "no_pin" -> toast("Батьки ще не створили код батьків. Попроси їх зробити це на сайті.")
                             else -> toast("Неправильний код")
                         }
                     }

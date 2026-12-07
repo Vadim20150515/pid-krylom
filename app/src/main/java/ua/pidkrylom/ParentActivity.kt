@@ -35,7 +35,7 @@ class ParentActivity : Activity() {
             .build()
 
         web = WebView(this).apply {
-            setBackgroundColor(Ui.NAVY)
+            setBackgroundColor(0xFFF3F5FA.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
