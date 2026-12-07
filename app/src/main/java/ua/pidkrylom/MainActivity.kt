@@ -296,7 +296,7 @@ class MainActivity : Activity() {
 
     private fun tipCard(col: LinearLayout) {
         val card = Ui.card(this)
-        val text = TextView(this).apply {
+        val tipText = TextView(this).apply {
             text = kidTips[Math.floorMod(tipIndex, kidTips.size)]
             setTextColor(Ui.TEXT); textSize = 15f
             setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0)
@@ -305,7 +305,7 @@ class MainActivity : Activity() {
             text = "Порада від Бубо"; setTextColor(Ui.MUTED); textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
-        card.addView(text)
+        card.addView(tipText)
         card.addView(TextView(this).apply {
             text = "Натисни, щоб побачити ще одну"; setTextColor(Ui.MUTED); textSize = 12f
             setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
@@ -313,9 +313,9 @@ class MainActivity : Activity() {
         card.isClickable = true
         card.setOnClickListener {
             tipIndex++
-            text.animate().alpha(0f).setDuration(120).withEndAction {
-                text.text = kidTips[Math.floorMod(tipIndex, kidTips.size)]
-                text.animate().alpha(1f).setDuration(180).start()
+            tipText.animate().alpha(0f).setDuration(120).withEndAction {
+                tipText.text = kidTips[Math.floorMod(tipIndex, kidTips.size)]
+                tipText.animate().alpha(1f).setDuration(180).start()
             }.start()
         }
         col.addView(card)
