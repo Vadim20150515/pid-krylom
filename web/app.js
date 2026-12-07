@@ -175,6 +175,7 @@
     h += '<div><label for="a-email">Email</label><input class="field" id="a-email" type="email" required autocomplete="email" placeholder="you@gmail.com"></div>' +
       '<div><label for="a-pass">Пароль</label><input class="field" id="a-pass" type="password" required minlength="8" autocomplete="' + (reg ? "new-password" : "current-password") + '" placeholder="Мінімум 8 символів"></div>' +
       '<button class="btn primary big" type="submit"' + (S.busy ? " disabled" : "") + ">" + (reg ? "Зареєструватися" : "Увійти") + "</button>";
+    if (reg) h += '<p class="muted" style="margin:0;font-size:13px">Реєструючись, ви погоджуєтеся з <a href="privacy.html" target="_blank" rel="noopener">Політикою конфіденційності</a>.</p>';
     if (!reg) h += '<button type="button" class="btn small" style="align-self:flex-start;border:none;padding:0" data-act="forgot">Забули пароль?</button>';
     if (S.authMsg) h += '<div class="warn">' + esc(S.authMsg) + "</div>";
     if (IN_APP) h += '<button type="button" class="btn small" style="border:none" data-act="child-phone">Це телефон дитини? Повернутися до Бубо</button>';
