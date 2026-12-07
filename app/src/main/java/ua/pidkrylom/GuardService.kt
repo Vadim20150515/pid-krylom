@@ -201,12 +201,18 @@ class GuardService : AccessibilityService() {
             apps.put(JSONObject().put("package", pkg).put("label", label).put("used", minutes(pkg)))
         }
         val ok = Usage.hasUsageAccess(this) && Usage.isAdminActive(this)
-        Api.report(token, totalMinutes(), apps, ok)
+        val bat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = bat?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = bat?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val status = bat?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL
+        Api.report(token, totalMinutes(), apps, ok, percent, charging)
     }
 
     private fun minutes(pkg: String): Int = ((usage[pkg] ?: 0L) / 60_000L).toInt()
 
-    private fun totalMinutes(): Int = PhoneLock.totalMinutes(this, usage, homes)
+    private fun totalMinutes(): Int = PhoneLock.totalMinutes(this, usage, homes, rules)
 
     private fun phoneLock(): PhoneLock? = PhoneLock.reason(rules, totalMinutes())
 
@@ -254,7 +260,10 @@ class GuardService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != packageName) currentPkg = pkg
             if (pkg in SETTINGS && prefs.inSetup()) return
-            if (pkg != packageName && pkg !in ALWAYS_ALLOWED && pkg !in callApps && phoneLock() != null) {
+            val pl = phoneLock()
+            if (pl != null && pkg != packageName && pkg !in ALWAYS_ALLOWED && pkg !in callApps &&
+                pkg !in PhoneLock.allowed(pl, rules)
+            ) {
                 showLock()
                 return
             }
@@ -295,11 +304,15 @@ class GuardService : AccessibilityService() {
         if (pkg == packageName || pkg in ALWAYS_ALLOWED || pkg in homes || pkg in callApps) return null
         val r = rules
         if (!r.linked) return null
-        if (r.isLockedNow()) return "Батьки заблокували телефон."
-        if (r.isNightNow()) return "Нічний режим. Час відпочити й поспати!"
-        val daily = r.dailyLimitMin
-        if (daily != null && totalMinutes() >= daily) return "Час у телефоні на сьогодні закінчився."
+        val pl = phoneLock()
+        if (pl != null && pkg !in PhoneLock.allowed(pl, r)) return when (pl) {
+            PhoneLock.LOCKED -> "Батьки заблокували телефон."
+            PhoneLock.NIGHT -> "Нічний режим. Час відпочити й поспати!"
+            PhoneLock.SCHOOL -> "Зараз шкільний час."
+            PhoneLock.DAILY -> "Час у телефоні на сьогодні закінчився."
+        }
         if (pkg in r.pending) return "Цей додаток чекає дозволу батьків."
+        if (pkg in r.unlimited) return null
         if (r.isAppFree(pkg)) return null
         if (pkg in r.blocked) return "Цей додаток заблокували батьки."
         val limit = r.limits[pkg]

@@ -38,7 +38,7 @@ object Api {
     fun poll(token: String): JSONObject =
         rpc("child_poll", JSONObject().put("p_token", token))
 
-    fun report(token: String, usageTodayMin: Int, apps: JSONArray, protectionOk: Boolean): JSONObject =
+    fun report(token: String, usageTodayMin: Int, apps: JSONArray, protectionOk: Boolean, battery: Int, charging: Boolean): JSONObject =
         rpc(
             "child_report",
             JSONObject()
@@ -46,6 +46,8 @@ object Api {
                 .put("p_usage_today", usageTodayMin)
                 .put("p_apps", apps)
                 .put("p_protection_ok", protectionOk)
+                .put("p_battery", battery)
+                .put("p_charging", charging)
         )
 
     fun login(email: String, password: String, device: String): JSONObject =

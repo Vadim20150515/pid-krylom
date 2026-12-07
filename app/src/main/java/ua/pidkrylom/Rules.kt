@@ -12,7 +12,7 @@ class Rules(json: JSONObject?) {
     private val locked: Boolean = json?.optBoolean("locked") ?: false
     /** До якого часу заблоковано (мс), null — поки батьки не розблокують */
     val lockedUntilMs: Long? = json?.let { if (it.isNull("locked_until_ms") || !it.has("locked_until_ms")) null else it.optLong("locked_until_ms") }
-    val dailyLimitMin: Int? = json?.let { if (it.isNull("daily_limit_min") || !it.has("daily_limit_min")) null else it.optInt("daily_limit_min") }
+    private val baseDailyLimitMin: Int? = json?.let { if (it.isNull("daily_limit_min") || !it.has("daily_limit_min")) null else it.optInt("daily_limit_min") }
     val nightEnabled: Boolean = json?.optBoolean("night_enabled") ?: false
     val nightStartText: String = json?.optString("night_start")?.ifEmpty { null } ?: "21:00"
     val nightEndText: String = json?.optString("night_end")?.ifEmpty { null } ?: "07:00"
@@ -24,9 +24,50 @@ class Rules(json: JSONObject?) {
     /** Батьки дозволили встановлювати додатки — до цього моменту (мс) */
     val installUntilMs: Long? = json?.let { if (it.isNull("install_until_ms") || !it.has("install_until_ms")) null else it.optLong("install_until_ms") }
     val pendingTime: Boolean = json?.optBoolean("pending_time") ?: false
+    /** Ліміт для кожного дня тижня: "1" (пн) … "7" (нд) → хвилини; null — однаковий ліміт */
+    private val weeklyLimits: JSONObject? = json?.optJSONObject("weekly_limits")
+    val unlimitedAtNight: Boolean = json?.optBoolean("unlimited_at_night") ?: false
+    val schoolEnabled: Boolean = json?.optBoolean("school_enabled") ?: false
+    val schoolStartText: String = json?.optString("school_start")?.ifEmpty { null } ?: "08:30"
+    val schoolEndText: String = json?.optString("school_end")?.ifEmpty { null } ?: "14:00"
+    val schoolDays: Set<Int> = json?.optJSONArray("school_days")?.let { a -> (0 until a.length()).map { a.optInt(it) }.toSet() } ?: setOf(1, 2, 3, 4, 5)
+    /** Перерви в шкільний час: пари (початок, кінець) у хвилинах від півночі */
+    val schoolBreaks: List<Pair<Int, Int>> = json?.optJSONArray("school_breaks")?.let { a ->
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            minutesOf(o.optString("start", "00:00")) to minutesOf(o.optString("end", "00:00"))
+        }
+    } ?: emptyList()
+
+    /** Ліміт на сьогодні з урахуванням дня тижня */
+    val dailyLimitMin: Int?
+        get() {
+            val w = weeklyLimits ?: return baseDailyLimitMin
+            val key = isoDay().toString()
+            return if (!w.has(key) || w.isNull(key)) null else w.optInt(key)
+        }
+
+    fun hasWeeklyLimits(): Boolean = weeklyLimits != null
+
+    fun limitForDay(day: Int): Int? {
+        val w = weeklyLimits ?: return baseDailyLimitMin
+        val key = day.toString()
+        return if (!w.has(key) || w.isNull(key)) null else w.optInt(key)
+    }
+
+    fun isSchoolNow(): Boolean {
+        if (!schoolEnabled || isoDay() !in schoolDays) return false
+        val now = nowMinutes()
+        val start = minutesOf(schoolStartText)
+        val end = minutesOf(schoolEndText)
+        if (now < start || now >= end) return false
+        return schoolBreaks.none { (bs, be) -> now in bs until be }
+    }
     val removeRequested: Boolean = json?.optBoolean("remove_requested") ?: false
     val blocked: Set<String>
     val pending: Set<String>
+    /** «Завжди дозволені»: не входять у ліміт і працюють у шкільний час */
+    val unlimited: Set<String>
     val limits: Map<String, Int>
     val labels: Map<String, String>
     /** Додатковий час для окремих додатків: пакет → до коли (мс) */
@@ -36,6 +77,7 @@ class Rules(json: JSONObject?) {
     init {
         val b = mutableSetOf<String>()
         val p = mutableSetOf<String>()
+        val u = mutableSetOf<String>()
         val l = mutableMapOf<String, Int>()
         val lab = mutableMapOf<String, String>()
         val free = mutableMapOf<String, Long>()
@@ -46,6 +88,7 @@ class Rules(json: JSONObject?) {
                 val pkg = a.optString("package")
                 if (a.optBoolean("blocked")) b += pkg
                 if (a.optBoolean("pending")) p += pkg
+                if (a.optBoolean("unlimited")) u += pkg
                 if (!a.isNull("limit_min") && a.has("limit_min")) l[pkg] = a.optInt("limit_min")
                 a.optString("label").takeIf { it.isNotEmpty() && it != "null" }?.let { lab[pkg] = it }
                 if (a.has("free_until_ms") && !a.isNull("free_until_ms")) free[pkg] = a.optLong("free_until_ms")
@@ -53,6 +96,7 @@ class Rules(json: JSONObject?) {
         }
         blocked = b
         pending = p
+        unlimited = u
         limits = l
         labels = lab
         appFreeUntil = free
@@ -71,8 +115,7 @@ class Rules(json: JSONObject?) {
 
     fun isNightNow(): Boolean {
         if (!nightEnabled) return false
-        val c = Calendar.getInstance()
-        val now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        val now = nowMinutes()
         return if (nightStart <= nightEnd) now in nightStart until nightEnd else now >= nightStart || now < nightEnd
     }
 
@@ -83,7 +126,18 @@ class Rules(json: JSONObject?) {
     }
 
     companion object {
-        private fun minutesOf(hhmm: String): Int {
+        /** День тижня: 1 — понеділок … 7 — неділя */
+        fun isoDay(): Int {
+            val d = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+            return if (d == Calendar.SUNDAY) 7 else d - 1
+        }
+
+        private fun nowMinutes(): Int {
+            val c = Calendar.getInstance()
+            return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        }
+
+        fun minutesOf(hhmm: String): Int {
             val p = hhmm.split(":")
             return (p.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (p.getOrNull(1)?.toIntOrNull() ?: 0)
         }

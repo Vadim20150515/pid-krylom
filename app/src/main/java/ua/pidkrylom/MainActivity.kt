@@ -63,7 +63,7 @@ class MainActivity : Activity() {
                 when {
                     !rules.linked -> showCode()
                     Usage.allGranted(this) -> {
-                        val total = PhoneLock.totalMinutes(this, Usage.todayByApp(this), Usage.homePackages(this))
+                        val total = PhoneLock.totalMinutes(this, Usage.todayByApp(this), Usage.homePackages(this), rules)
                         if (PhoneLock.reason(rules, total) != null) startActivity(Intent(this, LockActivity::class.java))
                         showDone()
                     }
@@ -284,7 +284,7 @@ class MainActivity : Activity() {
         val labels = Usage.launcherApps(this)
         val perApp = labels.keys.map { it to ((usage[it] ?: 0L) / 60_000L).toInt() }
             .filter { it.second > 0 }.sortedByDescending { it.second }
-        val total = perApp.sumOf { it.second }
+        val total = perApp.filter { it.first !in rules.unlimited }.sumOf { it.second }
         val daily = rules.dailyLimitMin
         col.addView(Ui.card(this).apply {
             addView(Ui.usageRow(this@MainActivity, "Усього сьогодні", if (daily != null) "${fmt(total)} з ${fmt(daily)}" else fmt(total),
@@ -299,6 +299,7 @@ class MainActivity : Activity() {
         perApp.take(20).forEach { (pkg, min) ->
             val limit = rules.limits[pkg]
             val value = when {
+                pkg in rules.unlimited -> "${fmt(min)} · завжди дозволено"
                 pkg in rules.blocked -> "${fmt(min)} · заблоковано"
                 limit != null -> "${fmt(min)} з ${fmt(limit)}"
                 else -> fmt(min)
@@ -325,7 +326,15 @@ class MainActivity : Activity() {
         col.addView(Ui.sectionTitle(this, "ТЕЛЕФОН"))
         col.addView(Ui.card(this).apply {
             line(this, "Блокування телефону", if (rules.isLockedNow()) "увімкнено" else "немає", rules.isLockedNow())
-            line(this, "Ліміт на день", rules.dailyLimitMin?.let { fmt(it) } ?: "без ліміту")
+            line(this, "Ліміт на сьогодні", rules.dailyLimitMin?.let { fmt(it) } ?: "без ліміту")
+            if (rules.hasWeeklyLimits()) {
+                val days = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+                line(this, "По днях", days.mapIndexed { i, d -> "$d " + (rules.limitForDay(i + 1)?.let { fmt(it) } ?: "—") }.joinToString(" · "))
+            }
+            line(this, "Шкільний час", if (rules.schoolEnabled) {
+                val days = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+                rules.schoolDays.sorted().joinToString(",") { days[(it - 1).coerceIn(0, 6)] } + " ${rules.schoolStartText}–${rules.schoolEndText}"
+            } else "вимкнено")
             line(this, "Нічний режим", if (rules.nightEnabled) "${rules.nightStartText} – ${rules.nightEndText}" else "вимкнено")
             line(this, "Нові додатки", if (!rules.approveInstalls) "можна встановлювати" else if (rules.installWindow()) "можна зараз (дозволено)" else "з дозволу батьків")
             if (rules.isPhoneFree()) line(this, "Додатковий час", "до ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(rules.freeUntilMs ?: 0L))}")
@@ -336,6 +345,12 @@ class MainActivity : Activity() {
             if (rules.blocked.isEmpty() && rules.pending.isEmpty()) addView(Ui.label(this@MainActivity, "Немає", size = 15f))
             rules.blocked.sortedBy { name(it) }.forEach { line(this, name(it), "заблоковано", true) }
             rules.pending.sortedBy { name(it) }.forEach { line(this, name(it), "чекає дозволу") }
+        })
+
+        col.addView(Ui.sectionTitle(this, "ЗАВЖДИ ДОЗВОЛЕНІ"))
+        col.addView(Ui.card(this).apply {
+            if (rules.unlimited.isEmpty()) addView(Ui.label(this@MainActivity, "Немає", size = 15f))
+            rules.unlimited.sortedBy { name(it) }.forEach { line(this, name(it), "не входять у ліміт") }
         })
 
         col.addView(Ui.sectionTitle(this, "ЛІМІТИ НА ДОДАТКИ"))

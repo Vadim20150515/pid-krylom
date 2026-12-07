@@ -36,7 +36,7 @@ class LockActivity : Activity() {
             val now = System.currentTimeMillis()
             if (now - lastUsageAt > 15_000L) {
                 lastUsageAt = now
-                totalMin = PhoneLock.totalMinutes(this@LockActivity, Usage.todayByApp(this@LockActivity), homes)
+                totalMin = PhoneLock.totalMinutes(this@LockActivity, Usage.todayByApp(this@LockActivity), homes, rules)
             }
             val reason = if (prefs.token == null) null else PhoneLock.reason(rules, totalMin)
             if (reason == null) {
@@ -58,8 +58,8 @@ class LockActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
         lastUsageAt = System.currentTimeMillis()
-        totalMin = PhoneLock.totalMinutes(this, Usage.todayByApp(this), homes)
         val rules = Rules.fromString(prefs.rulesJson)
+        totalMin = PhoneLock.totalMinutes(this, Usage.todayByApp(this), homes, rules)
         render(rules, PhoneLock.reason(rules, totalMin) ?: PhoneLock.LOCKED)
     }
 
@@ -70,6 +70,7 @@ class LockActivity : Activity() {
             PhoneLock.LOCKED -> (if (mom) "Твоя мама заблокувала" else "Твій тато заблокував") +
                 " телефон. Відклади його: пограйся, погуляй або почитай."
             PhoneLock.NIGHT -> "Уже пізно, час спати. Телефон теж відпочиває до ранку. Добраніч!"
+            PhoneLock.SCHOOL -> "Зараз уроки, тож телефон на паузі. Працюють лише дзвінки й додатки, які батьки дозволили для школи."
             PhoneLock.DAILY -> "Ти використав(ла) весь час, який батьки дозволили на сьогодні. Завтра буде новий день!"
         }
         val (root, col) = Ui.screen(this)
@@ -82,6 +83,17 @@ class LockActivity : Activity() {
         col.addView(Ui.label(this, "Дзвонити можна завжди. Якщо щось сталося, телефонуй батькам.", size = 14f).apply {
             gravity = Gravity.CENTER
         })
+        // Додатки, які можна відкрити навіть зараз
+        val allowed = PhoneLock.allowed(reason, rules)
+        if (allowed.isNotEmpty()) {
+            val names = Usage.launcherApps(this)
+            col.addView(Ui.sectionTitle(this, "МОЖНА ВІДКРИТИ"))
+            allowed.filter { it in names }.sortedBy { names[it] }.forEach { pkg ->
+                col.addView(Ui.secondary(this, names[pkg] ?: pkg) {
+                    packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
+                })
+            }
+        }
         col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
         col.addView(Ui.secondary(this, "Подзвонити") { call() })
         setContentView(root)
@@ -138,6 +150,7 @@ class LockActivity : Activity() {
             }
         }
         PhoneLock.NIGHT -> "Нічний режим: ${rules.nightStartText} – ${rules.nightEndText}"
+        PhoneLock.SCHOOL -> "Шкільний час: ${rules.schoolStartText} – ${rules.schoolEndText}"
         PhoneLock.DAILY -> "Ліміт на день: ${fmt(rules.dailyLimitMin ?: 0)}"
     }
 
