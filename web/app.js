@@ -252,6 +252,8 @@
         '<h1 style="font-size:30px;font-weight:800">' + esc(k.name) + "</h1>" +
         '<div class="row" style="gap:8px;margin-top:6px"><span class="muted" style="font-size:15px">' + esc(k.device_model || "Android") + " · " + ago(k.last_seen) + "</span>" +
         (k.last_seen && !k.protection_ok ? '<span class="pill red">Захист не налаштовано</span>' : (online ? '<span class="pill green">Захист працює</span>' : "")) +
+        (k.free_until && new Date(k.free_until) > new Date() ? '<span class="pill">Додатковий час до ' + hhmm(new Date(k.free_until)) + "</span>" : "") +
+        (k.install_until && new Date(k.install_until) > new Date() ? '<span class="pill">Можна встановлювати до ' + hhmm(new Date(k.install_until)) + "</span>" : "") +
         "</div></div>" +
         (locked ? '<button class="btn ok big" data-act="unlock">Розблокувати телефон</button>' : '<button class="btn danger big" data-act="lock-start">Заблокувати телефон</button>') +
         "</div>";
@@ -275,11 +277,18 @@
     if (!S.hasPin) h += '<div class="warn">Щоб дитина могла ввести код на своєму телефоні, спершу <button class="btn small" data-act="pin-start">створіть код батьків</button></div>';
     list.forEach(function (r) {
       h += '<div class="req" style="padding-top:12px;border-top:1px solid #F5E1BC">';
+      var msg = r.message ? '<div style="background:#fff;border-radius:10px;padding:10px 12px">' + esc(k.name) + " пише: «" + esc(r.message) + "»</div>" : "";
       if (r.kind === "install") {
-        h += "<div><b>" + esc(r.label || r.package) + "</b> — новий додаток, чекає вашого дозволу</div>" +
-          (r.message ? '<div style="background:#fff;border-radius:10px;padding:10px 12px">' + esc(k.name) + " пише: «" + esc(r.message) + "»</div>" : (r.asked ? '<div class="muted">Дитина просить дозволу.</div>' : "")) +
+        h += "<div><b>" + esc(r.label || r.package) + "</b> — новий додаток, уже встановлений, але заблокований до вашого дозволу</div>" + msg +
           '<div class="muted" style="font-size:14px">Натисніть «Дозволити» тут або введіть свій код батьків на телефоні дитини.</div>' +
           '<div class="row"><button class="btn ok" data-act="req-yes" data-id="' + r.id + '">Дозволити</button><button class="btn" data-act="req-no" data-id="' + r.id + '">Заборонити</button></div>';
+      } else if (r.kind === "store") {
+        h += "<div><b>" + esc(k.name) + " хоче встановити «" + esc(r.label) + "»</b></div>" + msg +
+          '<div class="muted" style="font-size:14px">Якщо дозволите, у дитини буде 30 хвилин, щоб встановити додаток з магазину.</div>' +
+          '<div class="row"><button class="btn ok" data-act="req-yes" data-id="' + r.id + '">Дозволити встановлення</button><button class="btn" data-act="req-no" data-id="' + r.id + '">Не дозволяти</button></div>';
+      } else if (r.kind === "time") {
+        h += "<div><b>" + esc(k.name) + " просить ще " + fmtMin(r.minutes) + "</b> " + (r.package ? "для " + esc(r.label || r.package) : "для всього телефону") + "</div>" + msg +
+          '<div class="row"><button class="btn ok" data-act="req-yes" data-id="' + r.id + '">Дати ' + fmtMin(r.minutes) + '</button><button class="btn" data-act="req-no" data-id="' + r.id + '">Відмовити</button></div>';
       } else {
         h += "<div><b>" + esc(k.name) + " просить вимкнути батьківський контроль</b></div>" +
           '<div class="muted" style="font-size:14px">Якщо згодні, натисніть «Вимкнути зараз» або введіть свій код батьків на телефоні дитини. Захист вимкнеться, а дані дитини буде видалено.</div>' +
@@ -317,13 +326,14 @@
       }
     }
     if (S.tab === "apps") {
-      h += '<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><b>Питати дозволу на нові додатки</b><div class="muted" style="font-size:14px">Новий додаток не відкриється, поки ви не дозволите. Дитина зможе ввести код або написати вам.</div></div>' +
+      h += '<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><b>Питати дозволу на нові додатки</b><div class="muted" style="font-size:14px">Магазин додатків не відкриється, поки ви не дозволите встановлення. Якщо додаток потрапить на телефон іншим шляхом, він буде заблокований до вашого дозволу.</div></div>' +
         '<button class="switch ' + (k.approve_installs ? "on" : "") + '" role="switch" aria-checked="' + !!k.approve_installs + '" aria-label="Питати дозволу на нові додатки" data-act="approve-toggle"></button></div>';
       h += '<div class="card" style="padding:8px 20px">';
       if (!S.apps.length) h += '<p class="muted">Список додатків з\'явиться за хвилину після того, як на телефоні дитини увімкнуть захист.</p>';
       var opts = [["", "Без ліміту"], ["15", "15 хв"], ["30", "30 хв"], ["60", "1 год"], ["120", "2 год"]];
       S.apps.forEach(function (a) {
         h += '<div class="list-row"><div style="flex:1 1 180px;min-width:0"><b>' + esc(a.label) + "</b>" + (a.pending ? ' <span class="pill" style="background:#FFF6E5;color:#8A5A00">Чекає дозволу</span>' : "") +
+          (a.free_until && new Date(a.free_until) > new Date() ? ' <span class="pill green">ще час до ' + hhmm(new Date(a.free_until)) + "</span>" : "") +
           '<div class="muted" style="font-size:13px">сьогодні ' + fmtMin(a.used_today_min) + "</div></div>";
         if (a.pending) {
           var req = S.requests.filter(function (r) { return r.package === a.package && r.child_id === k.id; })[0];
@@ -419,7 +429,7 @@
   var GUIDE = [
     ["Привіт! Я Бубо", "Покажу за хвилину, як керувати телефоном дитини. Цю довідку завжди можна відкрити кнопкою «Як це працює?» угорі."],
     ["1. Під'єднайте дитину", "Встановіть «Під Крилом» на Android-телефон дитини й оберіть «Я дитина». Бубо покаже 6 цифр. Тут натисніть «+ Додати дитину», введіть ці цифри й придумайте дитині email і пароль."],
-    ["2. Огляд і запити", "На вкладці «Огляд» видно, скільки часу дитина провела в телефоні сьогодні та в яких додатках. Тут же з'являються запити дитини: новий додаток або вимкнення контролю. Ви натискаєте «Дозволити» чи «Заборонити»."],
+    ["2. Огляд і запити", "На вкладці «Огляд» видно, скільки часу дитина провела в телефоні сьогодні та в яких додатках. Тут же з'являються запити дитини: «ще часу», новий додаток або вимкнення контролю. Ви натискаєте «Дозволити» чи «Відмовити», а дитина одразу отримує сповіщення."],
     ["3. Заблокувати телефон", "Червона кнопка вгорі. Оберіть, на скільки: 15 хвилин, годину, до ранку або свій час. На телефоні дитини з'явиться «Час відпочити!», і вийти з нього не можна. Дзвонити можна завжди."],
     ["4. Додатки", "На вкладці «Додатки» можна заблокувати будь-який додаток або дати на нього ліміт, наприклад 30 хвилин на день. Перемикач «Питати дозволу на нові додатки» не дасть відкрити нову гру без вашого «так»."],
     ["5. Ліміти часу й сайти", "«Ліміти часу»: скільки годин на день можна користуватися телефоном і нічний режим, коли телефон спить. «Сайти»: впишіть адресу, і вона не відкриється в браузері дитини."],
@@ -590,7 +600,13 @@
       await loadAll();
       return;
     }
-    toast(req && req.kind === "install" ? (req.label + (approve ? " дозволено" : " заборонено")) : "Запит відхилено");
+    var msgs = {
+      install: (req && req.label) + (approve ? " дозволено" : " заборонено"),
+      store: approve ? "Дозволено встановлення на 30 хвилин" : "Встановлення не дозволено",
+      time: approve ? "Додано " + fmtMin(req && req.minutes) : "Відмовлено",
+      remove: "Запит відхилено"
+    };
+    toast(msgs[req ? req.kind : "remove"] + ". Дитина отримає сповіщення.");
     await loadRequests();
     await loadChild();
     S.animate = false;
