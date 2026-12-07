@@ -9,34 +9,51 @@ class Rules(json: JSONObject?) {
     val name: String = json?.optString("name").orEmpty()
     val parentName: String = json?.optString("parent_name").takeUnless { it.isNullOrEmpty() || it == "null" } ?: ""
     val parentRole: String = json?.optString("parent_role").takeUnless { it.isNullOrEmpty() || it == "null" } ?: "dad"
-    val locked: Boolean = json?.optBoolean("locked") ?: false
-    val dailyLimitMin: Int? = json?.let { if (it.isNull("daily_limit_min")) null else it.optInt("daily_limit_min") }
+    private val locked: Boolean = json?.optBoolean("locked") ?: false
+    /** До якого часу заблоковано (мс), null — поки батьки не розблокують */
+    val lockedUntilMs: Long? = json?.let { if (it.isNull("locked_until_ms") || !it.has("locked_until_ms")) null else it.optLong("locked_until_ms") }
+    val dailyLimitMin: Int? = json?.let { if (it.isNull("daily_limit_min") || !it.has("daily_limit_min")) null else it.optInt("daily_limit_min") }
     val nightEnabled: Boolean = json?.optBoolean("night_enabled") ?: false
-    private val nightStart: Int = minutesOf(json?.optString("night_start") ?: "21:00")
-    private val nightEnd: Int = minutesOf(json?.optString("night_end") ?: "07:00")
+    val nightStartText: String = json?.optString("night_start")?.ifEmpty { null } ?: "21:00"
+    val nightEndText: String = json?.optString("night_end")?.ifEmpty { null } ?: "07:00"
+    private val nightStart: Int = minutesOf(nightStartText)
+    private val nightEnd: Int = minutesOf(nightEndText)
+    val approveInstalls: Boolean = json?.optBoolean("approve_installs") ?: false
+    val removeRequested: Boolean = json?.optBoolean("remove_requested") ?: false
     val blocked: Set<String>
+    val pending: Set<String>
     val limits: Map<String, Int>
+    val labels: Map<String, String>
     val sites: List<String>
 
     init {
         val b = mutableSetOf<String>()
+        val p = mutableSetOf<String>()
         val l = mutableMapOf<String, Int>()
+        val lab = mutableMapOf<String, String>()
         val apps = json?.optJSONArray("apps")
         if (apps != null) {
             for (i in 0 until apps.length()) {
                 val a = apps.getJSONObject(i)
                 val pkg = a.optString("package")
                 if (a.optBoolean("blocked")) b += pkg
-                if (!a.isNull("limit_min")) l[pkg] = a.optInt("limit_min")
+                if (a.optBoolean("pending")) p += pkg
+                if (!a.isNull("limit_min") && a.has("limit_min")) l[pkg] = a.optInt("limit_min")
+                a.optString("label").takeIf { it.isNotEmpty() && it != "null" }?.let { lab[pkg] = it }
             }
         }
         blocked = b
+        pending = p
         limits = l
+        labels = lab
         val s = mutableListOf<String>()
         val arr = json?.optJSONArray("sites")
         if (arr != null) for (i in 0 until arr.length()) s += arr.optString(i).lowercase()
         sites = s
     }
+
+    /** Заблоковано зараз (з урахуванням часу блокування) */
+    fun isLockedNow(): Boolean = locked && (lockedUntilMs == null || lockedUntilMs > System.currentTimeMillis())
 
     fun isNightNow(): Boolean {
         if (!nightEnabled) return false

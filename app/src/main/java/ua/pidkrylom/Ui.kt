@@ -140,4 +140,92 @@ object Ui {
     fun spacer(c: Context): View = View(c).apply {
         layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
     }
+
+    /** Бубо легенько «дихає» */
+    fun breathe(v: View) {
+        val sx = android.animation.ObjectAnimator.ofFloat(v, View.SCALE_X, 1f, 1.05f)
+        val sy = android.animation.ObjectAnimator.ofFloat(v, View.SCALE_Y, 1f, 1.05f)
+        listOf(sx, sy).forEach {
+            it.duration = 1600
+            it.repeatCount = android.animation.ValueAnimator.INFINITE
+            it.repeatMode = android.animation.ValueAnimator.REVERSE
+            it.interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            it.start()
+        }
+    }
+
+    /** Елементи екрана з'являються по черзі */
+    fun animateIn(col: LinearLayout) {
+        for (i in 0 until col.childCount) {
+            val v = col.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = dp(col.context, 16).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 45L).setDuration(320)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
+    }
+
+    /** Ряд вкладок; повертає контейнер */
+    fun tabs(c: Context, names: List<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout =
+        LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = round(CARD, dp(c, 16).toFloat())
+            setPadding(dp(c, 4), dp(c, 4), dp(c, 4), dp(c, 4))
+            layoutParams = lp(c, 16)
+            names.forEachIndexed { i, n ->
+                addView(TextView(c).apply {
+                    text = n; textSize = 14f; gravity = Gravity.CENTER
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (i == selected) NAVY else MUTED)
+                    if (i == selected) background = round(AMBER, dp(c, 12).toFloat())
+                    setPadding(dp(c, 4), dp(c, 12), dp(c, 4), dp(c, 12))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    isClickable = true
+                    setOnClickListener { onPick(i) }
+                })
+            }
+        }
+
+    /** Рядок «назва — значення» з необов'язковою смужкою прогресу */
+    fun usageRow(c: Context, name: String, value: String, progress: Float? = null, warn: Boolean = false): LinearLayout =
+        LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(c, 10), 0, dp(c, 10))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(TextView(c).apply {
+                    text = name; setTextColor(WHITE); textSize = 16f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(TextView(c).apply {
+                    text = value; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (warn) 0xFFFF8A7A.toInt() else CREAM)
+                })
+            })
+            if (progress != null) {
+                val track = android.widget.FrameLayout(c).apply {
+                    background = round(0xFF31466F.toInt(), dp(c, 4).toFloat())
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 8)).apply { topMargin = dp(c, 6) }
+                }
+                val bar = View(c).apply {
+                    background = round(if (warn) 0xFFFF8A7A.toInt() else AMBER, dp(c, 4).toFloat())
+                    layoutParams = android.widget.FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)
+                }
+                track.addView(bar)
+                track.post {
+                    val w = (track.width * progress.coerceIn(0f, 1f)).toInt()
+                    val anim = android.animation.ValueAnimator.ofInt(0, w)
+                    anim.duration = 600
+                    anim.addUpdateListener { a -> bar.layoutParams = bar.layoutParams.apply { width = a.animatedValue as Int }; bar.requestLayout() }
+                    anim.start()
+                }
+                addView(track)
+            }
+        }
+
+    fun sectionTitle(c: Context, s: String): TextView = TextView(c).apply {
+        text = s; setTextColor(AMBER); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.08f
+        layoutParams = lp(c, 18)
+    }
 }

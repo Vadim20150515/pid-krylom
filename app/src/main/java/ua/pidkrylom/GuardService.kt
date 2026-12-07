@@ -2,9 +2,12 @@ package ua.pidkrylom
 
 import android.accessibilityservice.AccessibilityService
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -14,19 +17,20 @@ import java.util.concurrent.Executors
 
 /**
  * Бубо на варті: служба спеціальних можливостей бачить, який додаток відкрито,
- * і закриває його, якщо так вирішили батьки. Також раз на 15 с забирає правила
+ * і закриває його, якщо так вирішили батьки. Раз на 15 с забирає правила
  * з сервера і раз на хвилину надсилає час використання.
  */
 class GuardService : AccessibilityService() {
 
     companion object {
         @Volatile var running = false
+        @Volatile var instance: GuardService? = null
 
         private const val POLL_MS = 15_000L
         private const val REPORT_MS = 60_000L
 
         /** Ніколи не блокуємо: системна панель, дзвінки, екстрені виклики */
-        private val ALWAYS_ALLOWED = setOf(
+        val ALWAYS_ALLOWED = setOf(
             "com.android.systemui", "android",
             "com.android.phone", "com.android.server.telecom", "com.android.incallui",
             "com.android.dialer", "com.google.android.dialer", "com.samsung.android.dialer",
@@ -65,9 +69,10 @@ class GuardService : AccessibilityService() {
     private var currentPkg = ""
     private var lastBlockAt = 0L
     private var lastContentCheck = 0L
-    private var lastReportAt = 0L
+    @Volatile private var lastReportAt = 0L
     private var wasLocked = false
     private var connectedAt = 0L
+    private val promptedInstalls = mutableSetOf<String>()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -76,19 +81,38 @@ class GuardService : AccessibilityService() {
         }
     }
 
+    /** Новий додаток встановлено — одразу повідомляємо сервер */
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            io.execute {
+                lastReportAt = 0L
+                sync()
+                if (pkg in rules.pending) handler.post { showInstallPrompt(pkg) }
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
+        instance = this
         connectedAt = System.currentTimeMillis()
         prefs = Prefs(this)
         rules = Rules.fromString(prefs.rulesJson)
-        wasLocked = rules.locked
+        wasLocked = rules.isLockedNow()
         homes = Usage.homePackages(this)
+        val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, RECEIVER_EXPORTED)
+        else registerReceiver(packageReceiver, filter)
         handler.post(tick)
     }
 
     override fun onDestroy() {
         running = false
+        instance = null
+        runCatching { unregisterReceiver(packageReceiver) }
         handler.removeCallbacksAndMessages(null)
         io.shutdownNow()
         super.onDestroy()
@@ -96,16 +120,27 @@ class GuardService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** Негайна синхронізація (напр. після вимкнення контролю) */
+    fun syncSoon() {
+        io.execute { lastReportAt = 0L; sync() }
+    }
+
     // ---------- Синхронізація з сервером ----------
 
     private fun sync() {
-        val token = prefs.token ?: return
+        val token = prefs.token
+        if (token == null) {
+            rules = Rules(null)
+            applySuspension()
+            return
+        }
         try {
             val r = Api.poll(token)
             if (r.optString("error") == "unknown_device") {
-                // Батьки видалили дитину на сайті — захист знято
+                // Батьки видалили дитину або дали код на вимкнення — захист знято
                 prefs.clearChild()
                 rules = Rules(null)
+                applySuspension()
                 return
             }
             prefs.rulesJson = r.toString()
@@ -117,15 +152,20 @@ class GuardService : AccessibilityService() {
 
         usage = Usage.todayByApp(this)
 
-        if (rules.locked && !wasLocked) lockScreenNow()
-        wasLocked = rules.locked
+        val lockedNow = rules.isLockedNow()
+        if (lockedNow && !wasLocked) lockScreenNow()
+        wasLocked = lockedNow
 
         val now = System.currentTimeMillis()
         if (now - lastReportAt > REPORT_MS) {
             lastReportAt = now
             runCatching { report(token) }
         }
-        handler.post { if (currentPkg.isNotEmpty()) enforce(currentPkg) }
+        applySuspension()
+        handler.post {
+            if (lockedNow) showLock()
+            else if (currentPkg.isNotEmpty()) enforce(currentPkg)
+        }
     }
 
     private fun report(token: String) {
@@ -149,6 +189,28 @@ class GuardService : AccessibilityService() {
         handler.post { runCatching { dpm.lockNow() } }
     }
 
+    /**
+     * Якщо «Під Крилом» — власник пристрою (налаштовується через ADB),
+     * заборонені додатки «заморожуються»: іконки стають сірими.
+     */
+    private fun applySuspension() {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        if (!dpm.isDeviceOwnerApp(packageName)) return
+        val admin = Usage.adminComponent(this)
+        val installed = Usage.launcherApps(this).keys
+        val target = installed.filter { pkg ->
+            pkg != packageName && pkg !in homes && pkg !in ALWAYS_ALLOWED && reasonFor(pkg) != null
+        }.toSet()
+        val prev = prefs.suspended
+        val on = target - prev
+        val off = prev - target
+        runCatching {
+            if (on.isNotEmpty()) dpm.setPackagesSuspended(admin, on.toTypedArray(), true)
+            if (off.isNotEmpty()) dpm.setPackagesSuspended(admin, off.toTypedArray(), false)
+            prefs.suspended = target
+        }
+    }
+
     // ---------- Блокування ----------
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -157,6 +219,10 @@ class GuardService : AccessibilityService() {
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != packageName) currentPkg = pkg
+            if (rules.linked && rules.isLockedNow() && pkg != packageName && pkg !in ALWAYS_ALLOWED) {
+                showLock()
+                return
+            }
             if (enforce(pkg)) return
         }
 
@@ -171,6 +237,11 @@ class GuardService : AccessibilityService() {
 
     /** true — додаток заблоковано */
     private fun enforce(pkg: String): Boolean {
+        if (rules.linked && pkg in rules.pending && pkg != packageName) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            showInstallPrompt(pkg)
+            return true
+        }
         val reason = reasonFor(pkg) ?: return false
         block(reason, pkg)
         return true
@@ -178,16 +249,41 @@ class GuardService : AccessibilityService() {
 
     private fun reasonFor(pkg: String): String? {
         if (pkg == packageName || pkg in ALWAYS_ALLOWED || pkg in homes) return null
-        if (!rules.linked) return null
         val r = rules
-        if (r.locked) return "Батьки заблокували телефон."
+        if (!r.linked) return null
+        if (r.isLockedNow()) return "Батьки заблокували телефон."
         if (r.isNightNow()) return "Нічний режим. Час відпочити й поспати!"
         val daily = r.dailyLimitMin
         if (daily != null && totalMinutes() >= daily) return "Час у телефоні на сьогодні закінчився."
+        if (pkg in r.pending) return "Цей додаток чекає дозволу батьків."
         if (pkg in r.blocked) return "Цей додаток заблокували батьки."
         val limit = r.limits[pkg]
         if (limit != null && minutes(pkg) >= limit) return "Ліміт часу для цього додатку на сьогодні закінчився."
         return null
+    }
+
+    private fun showLock() {
+        val now = System.currentTimeMillis()
+        if (now - lastBlockAt < 600) return
+        lastBlockAt = now
+        startActivity(
+            Intent(this, LockActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        )
+    }
+
+    private fun showInstallPrompt(pkg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastBlockAt < 800) return
+        lastBlockAt = now
+        promptedInstalls += pkg
+        val label = rules.labels[pkg] ?: Usage.launcherApps(this)[pkg] ?: pkg
+        startActivity(
+            Intent(this, InstallActivity::class.java)
+                .putExtra(InstallActivity.EXTRA_PACKAGE, pkg)
+                .putExtra(InstallActivity.EXTRA_LABEL, label)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
     }
 
     private fun block(reason: String, pkg: String) {
@@ -195,7 +291,7 @@ class GuardService : AccessibilityService() {
         if (now - lastBlockAt < 800) return
         lastBlockAt = now
         performGlobalAction(GLOBAL_ACTION_HOME)
-        val label = Usage.launcherApps(this)[pkg] ?: ""
+        val label = rules.labels[pkg] ?: Usage.launcherApps(this)[pkg] ?: ""
         startActivity(
             Intent(this, BlockActivity::class.java)
                 .putExtra(BlockActivity.EXTRA_REASON, reason)
@@ -236,7 +332,7 @@ class GuardService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val found = root.findAccessibilityNodeInfosByText(getString(R.string.app_name))
         if (!found.isNullOrEmpty() && found.any { it.isVisibleToUser }) {
-            block("Налаштування захисту можуть змінювати лише батьки.", "")
+            block("Налаштування захисту змінюють лише батьки. Щоб вимкнути контроль, відкрий «Під Крилом» → Налаштування.", "")
         }
     }
 }

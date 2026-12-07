@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
@@ -46,6 +47,22 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="ua.pidkrylom.block" />
+
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ua.pidkrylom.lock"
+            android:showWhenLocked="true" />
+
+        <activity
+            android:name=".InstallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ua.pidkrylom.install"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".GuardService"

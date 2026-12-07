@@ -53,4 +53,18 @@ object Api {
             "child_login",
             JSONObject().put("p_email", email).put("p_password", password).put("p_device", device)
         )
+
+    /** «Спитати в повідомленні» про новий додаток */
+    fun ask(token: String, pkg: String, message: String): JSONObject =
+        rpc("child_ask", JSONObject().put("p_token", token).put("p_package", pkg).put("p_message", message))
+
+    /** Код від батьків для нового додатку */
+    fun redeem(token: String, pkg: String, code: String): JSONObject =
+        rpc("child_redeem", JSONObject().put("p_token", token).put("p_package", pkg).put("p_code", code))
+
+    fun requestRemoval(token: String): JSONObject =
+        rpc("child_request_removal", JSONObject().put("p_token", token))
+
+    fun confirmRemoval(token: String, code: String): JSONObject =
+        rpc("child_confirm_removal", JSONObject().put("p_token", token).put("p_code", code))
 }

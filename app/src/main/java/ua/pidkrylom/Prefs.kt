@@ -30,6 +30,11 @@ class Prefs(context: Context) {
         get() = sp.getString("rules", null)
         set(v) = sp.edit().putString("rules", v).apply()
 
+    /** Додатки, які ми «заморозили» (сірі іконки) як власник пристрою */
+    var suspended: Set<String>
+        get() = sp.getStringSet("suspended", emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet("suspended", v).apply()
+
     fun clearChild() {
         sp.edit().remove("token").remove("child_name").remove("code").remove("rules").remove("mode").apply()
     }

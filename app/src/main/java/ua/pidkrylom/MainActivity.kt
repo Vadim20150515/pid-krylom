@@ -72,6 +72,7 @@ class MainActivity : Activity() {
         col.addView(Ui.header(this))
         build(col)
         setContentView(root)
+        Ui.animateIn(col)
     }
 
     private fun background(work: () -> Unit, onError: (Exception) -> Unit) {
@@ -243,22 +244,157 @@ class MainActivity : Activity() {
             }
         }
 
+    private var doneTab = 0
+
     private fun showDone() {
         current = ::showDone
         val rules = Rules.fromString(prefs.rulesJson)
-        val usedMin = (Usage.todayByApp(this).filterKeys { it != packageName }.values.sum() / 60_000L).toInt()
+        show { col ->
+            col.addView(Ui.owl(this, 96).also { Ui.breathe(it) })
+            col.addView(Ui.bubble(this, "Бубо на варті!", "Привіт, ${prefs.childName.ifEmpty { "друже" }}! ${parentPhrase(rules)}"))
+            col.addView(Ui.tabs(this, listOf("Сьогодні", "Обмеження", "Налаштування"), doneTab) { doneTab = it; showDone() })
+            when (doneTab) {
+                0 -> todayTab(col, rules)
+                1 -> rulesTab(col, rules)
+                else -> settingsTab(col, rules)
+            }
+        }
+    }
+
+    private fun todayTab(col: LinearLayout, rules: Rules) {
+        val usage = Usage.todayByApp(this)
+        val labels = Usage.launcherApps(this)
+        val perApp = labels.keys.map { it to ((usage[it] ?: 0L) / 60_000L).toInt() }
+            .filter { it.second > 0 }.sortedByDescending { it.second }
+        val total = perApp.sumOf { it.second }
+        val daily = rules.dailyLimitMin
+        col.addView(Ui.card(this).apply {
+            addView(Ui.usageRow(this@MainActivity, "Усього сьогодні", if (daily != null) "${fmt(total)} з ${fmt(daily)}" else fmt(total),
+                daily?.let { total.toFloat() / it }, daily != null && total >= daily))
+        })
+        col.addView(Ui.sectionTitle(this, "ДЕ Я СИДІВ(ЛА) СЬОГОДНІ"))
+        val card = Ui.card(this)
+        if (perApp.isEmpty()) {
+            card.addView(Ui.label(this, "Сьогодні ще нічого. Молодець!", size = 15f))
+        }
+        val max = perApp.firstOrNull()?.second ?: 1
+        perApp.take(20).forEach { (pkg, min) ->
+            val limit = rules.limits[pkg]
+            val value = when {
+                pkg in rules.blocked -> "${fmt(min)} · заблоковано"
+                limit != null -> "${fmt(min)} з ${fmt(limit)}"
+                else -> fmt(min)
+            }
+            val progress = if (limit != null) min.toFloat() / limit else min.toFloat() / max
+            card.addView(Ui.usageRow(this, labels[pkg] ?: pkg, value, progress, (limit != null && min >= limit) || pkg in rules.blocked))
+        }
+        col.addView(card)
+    }
+
+    private fun rulesTab(col: LinearLayout, rules: Rules) {
+        val labels = Usage.launcherApps(this)
+        fun name(pkg: String) = labels[pkg] ?: rules.labels[pkg] ?: pkg
+        fun line(card: LinearLayout, title: String, value: String, warn: Boolean = false) =
+            card.addView(Ui.usageRow(this, title, value, null, warn))
+
+        col.addView(Ui.sectionTitle(this, "ТЕЛЕФОН"))
+        col.addView(Ui.card(this).apply {
+            line(this, "Блокування телефону", if (rules.isLockedNow()) "увімкнено" else "немає", rules.isLockedNow())
+            line(this, "Ліміт на день", rules.dailyLimitMin?.let { fmt(it) } ?: "без ліміту")
+            line(this, "Нічний режим", if (rules.nightEnabled) "${rules.nightStartText} – ${rules.nightEndText}" else "вимкнено")
+            line(this, "Нові додатки", if (rules.approveInstalls) "з дозволу батьків" else "можна встановлювати")
+        })
+
+        col.addView(Ui.sectionTitle(this, "ЗАБЛОКОВАНІ ДОДАТКИ"))
+        col.addView(Ui.card(this).apply {
+            if (rules.blocked.isEmpty() && rules.pending.isEmpty()) addView(Ui.label(this@MainActivity, "Немає", size = 15f))
+            rules.blocked.sortedBy { name(it) }.forEach { line(this, name(it), "заблоковано", true) }
+            rules.pending.sortedBy { name(it) }.forEach { line(this, name(it), "чекає дозволу") }
+        })
+
+        col.addView(Ui.sectionTitle(this, "ЛІМІТИ НА ДОДАТКИ"))
+        col.addView(Ui.card(this).apply {
+            if (rules.limits.isEmpty()) addView(Ui.label(this@MainActivity, "Немає", size = 15f))
+            rules.limits.entries.sortedBy { name(it.key) }.forEach { (pkg, lim) -> line(this, name(pkg), "${fmt(lim)} на день") }
+        })
+
+        col.addView(Ui.sectionTitle(this, "ЗАБОРОНЕНІ САЙТИ"))
+        col.addView(Ui.card(this).apply {
+            if (rules.sites.isEmpty()) addView(Ui.label(this@MainActivity, "Немає", size = 15f))
+            rules.sites.sorted().forEach { line(this, it, "заборонено", true) }
+        })
+    }
+
+    private fun settingsTab(col: LinearLayout, rules: Rules) {
+        col.addView(Ui.card(this).apply {
+            addView(Ui.usageRow(this@MainActivity, "Ім'я", prefs.childName))
+            addView(Ui.usageRow(this@MainActivity, "Телефон", Prefs.deviceName()))
+            addView(Ui.usageRow(this@MainActivity, if (rules.parentRole == "mom") "Мама" else "Тато", rules.parentName.ifEmpty { "—" }))
+        })
+        col.addView(Ui.sectionTitle(this, "БАТЬКІВСЬКИЙ КОНТРОЛЬ"))
+        if (!rules.removeRequested) {
+            col.addView(Ui.label(this, "Щоб видалити «Під Крилом», спершу треба вимкнути батьківський контроль. Батьки отримають запит і код.", size = 14f))
+            col.addView(Ui.secondary(this, "Видалити батьківський контроль") {
+                val token = prefs.token ?: return@secondary
+                background({
+                    val r = Api.requestRemoval(token)
+                    val poll = Api.poll(token)
+                    prefs.rulesJson = poll.toString()
+                    runOnUiThread {
+                        if (r.optBoolean("ok")) { toast("Запит надіслано батькам"); showDone() }
+                        else toast("Не вдалося надіслати запит")
+                    }
+                }) { toast("Немає зв'язку з сервером") }
+            })
+        } else {
+            col.addView(Ui.label(this, "Запит надіслано. Попроси в батьків код з їхнього кабінету «Під Крилом» і введи його тут.", size = 14f))
+            val code = Ui.input(this, "Код від батьків", InputType.TYPE_CLASS_NUMBER).apply {
+                textSize = 24f; gravity = Gravity.CENTER; letterSpacing = 0.2f
+            }
+            col.addView(code)
+            col.addView(Ui.primary(this, "Вимкнути контроль") {
+                val token = prefs.token ?: return@primary
+                val c = code.text.toString().filter { it.isDigit() }
+                if (c.length != 6) { toast("Код має 6 цифр"); return@primary }
+                background({
+                    val r = Api.confirmRemoval(token, c)
+                    runOnUiThread {
+                        when {
+                            r.optBoolean("removed") -> finishRemoval()
+                            r.optString("error") == "too_many" -> toast("Забагато спроб. Попроси батьків видалити тебе на сайті.")
+                            else -> toast("Неправильний код")
+                        }
+                    }
+                }) { toast("Немає зв'язку з сервером") }
+            })
+        }
+    }
+
+    private fun finishRemoval() {
+        val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val admin = Usage.adminComponent(this)
+        if (dpm.isDeviceOwnerApp(packageName)) {
+            runCatching { dpm.setPackagesSuspended(admin, prefs.suspended.toTypedArray(), false) }
+            prefs.suspended = emptySet()
+            @Suppress("DEPRECATION")
+            runCatching { dpm.clearDeviceOwnerApp(packageName) }
+        }
+        runCatching { dpm.removeActiveAdmin(admin) }
+        prefs.clearChild()
+        GuardService.instance?.syncSoon()
+        showRemoved()
+    }
+
+    private fun showRemoved() {
+        current = ::showRemoved
         show { col ->
             col.addView(Ui.owl(this))
-            col.addView(Ui.bubble(this, "Бубо на варті!", "Правила встановлюють батьки. Я підкажу, коли час відпочити."))
-            col.addView(Ui.card(this).apply {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Сьогодні в телефоні: ${fmt(usedMin)}" +
-                        (rules.dailyLimitMin?.let { "\nЛіміт на день: ${fmt(it)}" } ?: "") +
-                        (if (rules.nightEnabled) "\nНічний режим увімкнено" else "")
-                    setTextColor(Ui.WHITE); textSize = 16f
-                })
+            col.addView(Ui.bubble(this, "Батьківський контроль вимкнено", "Бубо більше не стежить за телефоном. Тепер «Під Крилом» можна видалити."))
+            col.addView(Ui.spacer(this))
+            col.addView(Ui.primary(this, "Видалити додаток") {
+                runCatching { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))) }
             })
-            col.addView(Ui.label(this, parentPhrase(rules)).apply { gravity = Gravity.CENTER })
+            col.addView(Ui.quiet(this, "На початок") { showRole() })
         }
     }
 
