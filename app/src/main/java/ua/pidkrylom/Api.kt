@@ -21,8 +21,8 @@ object Api {
         val key = BuildConfig.SUPABASE_ANON_KEY
         val request = Request.Builder()
             .url("${BuildConfig.SUPABASE_URL}/rest/v1/rpc/$fn")
+            // Новий ключ sb_publishable_ передається лише в заголовку apikey
             .header("apikey", key)
-            .header("Authorization", "Bearer $key")
             .post(body.toString().toRequestBody(jsonType))
             .build()
         client.newCall(request).execute().use { response ->
