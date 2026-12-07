@@ -80,6 +80,13 @@
   function isLocked(k) {
     return !!(k && k.locked && (!k.locked_until || new Date(k.locked_until).getTime() > Date.now()));
   }
+  var DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"];
+  function isoDay() { var d = new Date().getDay(); return d === 0 ? 7 : d; }
+  /** Ліміт на сьогодні з урахуванням днів тижня */
+  function todayLimit(k) {
+    if (k.weekly_limits) { var v = k.weekly_limits[String(isoDay())]; return v == null ? null : v; }
+    return k.daily_limit_min;
+  }
   function reqsFor(id) { return S.requests.filter(function (r) { return r.child_id === id; }); }
   function fail(err) {
     console.error(err);
@@ -252,6 +259,7 @@
         '<h1 style="font-size:30px;font-weight:800">' + esc(k.name) + "</h1>" +
         '<div class="row" style="gap:8px;margin-top:6px"><span class="muted" style="font-size:15px">' + esc(k.device_model || "Android") + " · " + ago(k.last_seen) + "</span>" +
         (k.last_seen && !k.protection_ok ? '<span class="pill red">Захист не налаштовано</span>' : (online ? '<span class="pill green">Захист працює</span>' : "")) +
+        (k.battery != null ? '<span class="pill" title="Заряд батареї телефону дитини"><svg width="18" height="12" viewBox="0 0 26 14" aria-hidden="true"><rect x="1" y="1" width="21" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="23" y="4.5" width="2" height="5" rx="1" fill="currentColor"/><rect x="3" y="3" width="' + Math.max(1, Math.round(17 * k.battery / 100)) + '" height="8" rx="1.2" fill="' + (k.battery <= 15 ? "#B42318" : k.battery <= 35 ? "#C27C0E" : "#1E7B4F") + '"/></svg>' + k.battery + "%" + (k.charging ? " · заряджається" : "") + "</span>" : "") +
         (k.free_until && new Date(k.free_until) > new Date() ? '<span class="pill">Додатковий час до ' + hhmm(new Date(k.free_until)) + "</span>" : "") +
         (k.install_until && new Date(k.install_until) > new Date() ? '<span class="pill">Можна встановлювати до ' + hhmm(new Date(k.install_until)) + "</span>" : "") +
         "</div></div>" +
@@ -299,7 +307,7 @@
     return h + "</div>";
   }
 
-  var INTROS = {"overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти.", "limits": "Загальний ліміт — скільки часу на день можна користуватися телефоном. Нічний режим блокує телефон на ніч.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
+  var INTROS = {"overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти. ★ «Завжди дозволено» — для навчальних додатків: не входять у ліміт і працюють у шкільний час.", "limits": "Скільки часу на день можна користуватися телефоном (однаково або по днях тижня), шкільний час і нічний режим.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
 
   function renderTab(k) {
     var h = '<div class="muted" style="display:flex;gap:10px;align-items:flex-start;font-size:15px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4C7BD9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>' + (INTROS[S.tab] || "") + "</span></div>";
@@ -307,7 +315,7 @@
       h += renderRequests(k);
       var blocked = S.apps.filter(function (a) { return a.blocked; }).length;
       h += '<div class="row" style="align-items:stretch">' +
-        '<div class="card stat lift"><span class="muted" style="font-size:14px">Сьогодні в телефоні</span><b>' + fmtMin(k.usage_today_min) + '</b><span class="muted" style="font-size:14px">ліміт: ' + fmtMin(k.daily_limit_min) + "</span></div>" +
+        '<div class="card stat lift"><span class="muted" style="font-size:14px">Сьогодні в телефоні</span><b>' + fmtMin(k.usage_today_min) + '</b><span class="muted" style="font-size:14px">ліміт сьогодні: ' + fmtMin(todayLimit(k)) + "</span></div>" +
         '<div class="card stat lift"><span class="muted" style="font-size:14px">Заблоковано додатків</span><b>' + blocked + "</b></div>" +
         '<div class="card stat lift"><span class="muted" style="font-size:14px">Заборонених сайтів</span><b>' + S.sites.length + "</b></div></div>";
       h += '<div class="card"><h3 style="font-size:17px;margin-bottom:8px">Найбільше часу сьогодні</h3>';
@@ -338,8 +346,11 @@
         if (a.pending) {
           var req = S.requests.filter(function (r) { return r.package === a.package && r.child_id === k.id; })[0];
           h += req ? '<div class="row" style="gap:8px"><button class="btn small ok" data-act="req-yes" data-id="' + req.id + '">Дозволити</button><button class="btn small" data-act="req-no" data-id="' + req.id + '">Заборонити</button></div>' : "";
+        } else if (a.unlimited) {
+          h += '<button class="btn small on" aria-pressed="true" data-act="app-unl" data-pkg="' + esc(a.package) + '" title="Не входить у ліміт і працює в шкільний час">★ Завжди дозволено</button>';
         } else {
-          h += '<label style="display:flex;align-items:center;gap:8px;margin:0;font-weight:500" class="muted">Ліміт <select class="field" style="height:38px;width:auto" data-change="app-limit" data-pkg="' + esc(a.package) + '">' +
+          h += '<button class="btn small" aria-pressed="false" data-act="app-unl" data-pkg="' + esc(a.package) + '" title="Не входить у ліміт і працює в шкільний час">☆ Завжди</button>' +
+            '<label style="display:flex;align-items:center;gap:8px;margin:0;font-weight:500" class="muted">Ліміт <select class="field" style="height:38px;width:auto" data-change="app-limit" data-pkg="' + esc(a.package) + '">' +
             opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(a.limit_min || "") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") +
             "</select></label>" +
             (a.blocked
@@ -351,16 +362,53 @@
       h += "</div>";
     }
     if (S.tab === "limits") {
-      var dl = [[60, "1 год"], [120, "2 год"], [180, "3 год"], [240, "4 год"], [null, "Без ліміту"]];
-      h += '<div class="card stack"><div><h3 style="font-size:17px">Загальний ліміт на день</h3><p class="muted" style="margin:4px 0 0;font-size:14px">Коли час вийде, усі додатки закриються до завтра. Дзвінки працюватимуть.</p></div><div class="row" style="gap:8px">' +
-        dl.map(function (o) {
+      var lopts = [[null, "Без ліміту"], [30, "30 хв"], [60, "1 год"], [90, "1,5 год"], [120, "2 год"], [180, "3 год"], [240, "4 год"], [300, "5 год"]];
+      var weekly = !!k.weekly_limits;
+      h += '<div class="card stack"><div><h3 style="font-size:17px">Скільки часу на день</h3><p class="muted" style="margin:4px 0 0;font-size:14px">Коли час вийде, телефон стане на паузу до завтра. Дзвінки й «Завжди дозволені» додатки працюватимуть.</p></div>' +
+        '<div class="seg" style="max-width:420px"><button type="button" data-act="limit-mode" data-m="same" class="' + (weekly ? "" : "on") + '">Однаково щодня</button><button type="button" data-act="limit-mode" data-m="week" class="' + (weekly ? "on" : "") + '">По днях тижня</button></div>';
+      if (!weekly) {
+        h += '<div class="row" style="gap:8px">' + lopts.map(function (o) {
           var on = (k.daily_limit_min || null) === o[0];
           return '<button class="btn ' + (on ? "on" : "") + '" aria-pressed="' + on + '" data-act="daily" data-v="' + (o[0] || "") + '">' + o[1] + "</button>";
-        }).join("") + "</div></div>";
-      h += '<div class="card stack"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px"><div><h3 style="font-size:17px">Нічний режим</h3><p class="muted" style="margin:4px 0 0;font-size:14px">У цей час телефон заблоковано.</p></div>' +
+        }).join("") + "</div>";
+      } else {
+        h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">' + DAYS.map(function (d, i) {
+          var key = String(i + 1), cur = k.weekly_limits[key];
+          return '<label style="margin:0;' + (i + 1 === isoDay() ? "color:#1B2A4A" : "") + '">' + d + (i + 1 === isoDay() ? " (сьогодні)" : "") +
+            '<select class="field" style="margin-top:6px" data-change="week-limit" data-day="' + key + '">' + lopts.map(function (o) {
+              return '<option value="' + (o[0] || "") + '"' + ((cur == null ? null : cur) === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+            }).join("") + "</select></label>";
+        }).join("") + "</div>";
+      }
+      h += "</div>";
+
+      // Шкільний час
+      var days = k.school_days || [1, 2, 3, 4, 5], breaks = k.school_breaks || [];
+      h += '<div class="card stack"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div><h3 style="font-size:17px">Шкільний час</h3><p class="muted" style="margin:4px 0 0;font-size:14px">Під час уроків телефон на паузі: працюють дзвінки й «Завжди дозволені» додатки (позначте їх зірочкою на вкладці «Додатки»). На перервах телефон працює як завжди.</p></div>' +
+        '<button class="switch ' + (k.school_enabled ? "on" : "") + '" role="switch" aria-checked="' + !!k.school_enabled + '" aria-label="Шкільний час" data-act="school"></button></div>';
+      if (k.school_enabled) {
+        h += '<div><div style="font-weight:600;font-size:14px;margin-bottom:6px">Дні</div><div class="row" style="gap:6px">' + DAYS.map(function (d, i) {
+          var on = days.indexOf(i + 1) >= 0;
+          return '<button class="btn small ' + (on ? "on" : "") + '" aria-pressed="' + on + '" data-act="school-day" data-d="' + (i + 1) + '">' + d + "</button>";
+        }).join("") + "</div></div>" +
+          '<div class="row"><div><label for="s-start">Початок уроків</label><input class="field" type="time" id="s-start" data-change="school-time" value="' + esc((k.school_start || "08:30").slice(0, 5)) + '" style="width:150px"></div>' +
+          '<div><label for="s-end">Кінець уроків</label><input class="field" type="time" id="s-end" data-change="school-time" value="' + esc((k.school_end || "14:00").slice(0, 5)) + '" style="width:150px"></div></div>' +
+          '<div><div style="font-weight:600;font-size:14px;margin-bottom:6px">Перерви</div>' +
+          (breaks.length ? "" : '<p class="muted" style="margin:0 0 8px;font-size:14px">Немає перерв. Додайте, наприклад, велику перерву на обід.</p>') +
+          breaks.map(function (b, i) {
+            return '<div class="row" style="gap:8px;margin-bottom:8px"><input class="field" type="time" aria-label="Початок перерви" data-change="break-time" data-i="' + i + '" data-f="start" value="' + esc(b.start) + '" style="width:130px">–' +
+              '<input class="field" type="time" aria-label="Кінець перерви" data-change="break-time" data-i="' + i + '" data-f="end" value="' + esc(b.end) + '" style="width:130px"><button class="btn small" data-act="break-del" data-i="' + i + '">Прибрати</button></div>';
+          }).join("") +
+          '<button class="btn small" data-act="break-add">+ Додати перерву</button></div>';
+      }
+      h += "</div>";
+
+      // Нічний режим
+      h += '<div class="card stack"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px"><div><h3 style="font-size:17px">Нічний режим</h3><p class="muted" style="margin:4px 0 0;font-size:14px">У цей час телефон спить. Дзвінки працюють.</p></div>' +
         '<button class="switch ' + (k.night_enabled ? "on" : "") + '" role="switch" aria-checked="' + !!k.night_enabled + '" aria-label="Нічний режим" data-act="night"></button></div>' +
         '<div class="row"><div><label for="n-start">З</label><input class="field" type="time" id="n-start" data-change="night-time" value="' + esc((k.night_start || "21:00").slice(0, 5)) + '" style="width:140px"></div>' +
-        '<div><label for="n-end">До</label><input class="field" type="time" id="n-end" data-change="night-time" value="' + esc((k.night_end || "07:00").slice(0, 5)) + '" style="width:140px"></div></div></div>';
+        '<div><label for="n-end">До</label><input class="field" type="time" id="n-end" data-change="night-time" value="' + esc((k.night_end || "07:00").slice(0, 5)) + '" style="width:140px"></div></div>' +
+        '<label style="display:flex;gap:10px;align-items:center;font-weight:500;margin:0"><input type="checkbox" data-change="unl-night"' + (k.unlimited_at_night ? " checked" : "") + ' style="width:20px;height:20px"> Дозволити «Завжди дозволені» додатки вночі (наприклад, будильник чи аудіокнигу)</label></div>';
     }
     if (S.tab === "sites") {
       h += '<div class="card stack"><h3 style="font-size:17px">Заборонені сайти</h3>' +
@@ -433,7 +481,8 @@
     ["3. Заблокувати телефон", "Червона кнопка вгорі. Оберіть, на скільки: 15 хвилин, годину, до ранку або свій час. На телефоні дитини з'явиться «Час відпочити!», і вийти з нього не можна. Дзвонити можна завжди."],
     ["4. Додатки", "На вкладці «Додатки» можна заблокувати будь-який додаток або дати на нього ліміт, наприклад 30 хвилин на день. Перемикач «Питати дозволу на нові додатки» не дасть відкрити нову гру без вашого «так»."],
     ["5. Ліміти часу й сайти", "«Ліміти часу»: скільки годин на день можна користуватися телефоном і нічний режим, коли телефон спить. «Сайти»: впишіть адресу, і вона не відкриється в браузері дитини."],
-    ["6. Код батьків", "Придумайте свій код з 4–8 цифр (картка зліва). Коли ви поруч з дитиною, можете ввести його на її телефоні, щоб дозволити новий додаток або вимкнути контроль. Або скажіть його дитині, якщо довіряєте."]
+    ["6. Шкільний час і «Завжди дозволені»", "На вкладці «Ліміти часу» увімкніть «Шкільний час»: дні, години уроків і перерви. Під час уроків працюють лише дзвінки й додатки із зірочкою ★ «Завжди дозволено» (вкладка «Додатки») — наприклад, Duolingo чи калькулятор. Вони й не входять у денний ліміт. Ліміт можна зробити різним для кожного дня тижня."],
+    ["7. Код батьків", "Придумайте свій код з 4–8 цифр (картка зліва). Коли ви поруч з дитиною, можете ввести його на її телефоні, щоб дозволити новий додаток або вимкнути контроль. Або скажіть його дитині, якщо довіряєте."]
   ];
 
   function renderGuide() {
@@ -649,6 +698,46 @@
           break;
         }
         case "night": await updateChild({ night_enabled: !k.night_enabled }); break;
+        case "limit-mode": {
+          if (el.getAttribute("data-m") === "week" && !k.weekly_limits) {
+            var wl = {}; for (var di = 1; di <= 7; di++) wl[String(di)] = k.daily_limit_min || null;
+            await updateChild({ weekly_limits: wl });
+          } else if (el.getAttribute("data-m") === "same" && k.weekly_limits) {
+            await updateChild({ weekly_limits: null });
+          }
+          break;
+        }
+        case "school": await updateChild({ school_enabled: !k.school_enabled }); break;
+        case "school-day": {
+          var dd = +el.getAttribute("data-d"), sd = (k.school_days || [1, 2, 3, 4, 5]).slice();
+          var ix = sd.indexOf(dd);
+          if (ix >= 0) sd.splice(ix, 1); else sd.push(dd);
+          sd.sort();
+          await updateChild({ school_days: sd });
+          break;
+        }
+        case "break-add": {
+          var br = (k.school_breaks || []).slice();
+          br.push({ start: "12:00", end: "12:30" });
+          await updateChild({ school_breaks: br });
+          break;
+        }
+        case "break-del": {
+          var br2 = (k.school_breaks || []).slice();
+          br2.splice(+el.getAttribute("data-i"), 1);
+          await updateChild({ school_breaks: br2 });
+          break;
+        }
+        case "app-unl": {
+          var upkg = el.getAttribute("data-pkg");
+          var uapp = S.apps.find(function (x) { return x.package === upkg; });
+          var nu = !uapp.unlimited;
+          var ur = await sb.from("child_apps").update({ unlimited: nu, blocked: nu ? false : uapp.blocked, limit_min: nu ? null : uapp.limit_min }).eq("child_id", S.cur).eq("package", upkg);
+          if (ur.error) return fail(ur.error);
+          uapp.unlimited = nu; if (nu) { uapp.blocked = false; uapp.limit_min = null; }
+          toast(uapp.label + (nu ? ": завжди дозволено, не входить у ліміт" : ": звичайні правила"));
+          S.animate = false; render(); break;
+        }
         case "approve-toggle":
           if (await updateChild({ approve_installs: !k.approve_installs }))
             toast(k.approve_installs ? "Нові додатки тепер потребують вашого дозволу" : "Дитина може встановлювати додатки без дозволу");
@@ -711,6 +800,24 @@
         var app = S.apps.find(function (x) { return x.package === pkg; });
         app.limit_min = v;
         toast("Ліміт для " + app.label + ": " + fmtMin(v));
+      }
+      if (kind === "week-limit") {
+        var wl = Object.assign({}, curChild().weekly_limits || {});
+        wl[el.getAttribute("data-day")] = el.value ? parseInt(el.value, 10) : null;
+        await updateChild({ weekly_limits: wl });
+        toast(DAYS[+el.getAttribute("data-day") - 1] + ": " + fmtMin(wl[el.getAttribute("data-day")]));
+      }
+      if (kind === "school-time") {
+        var ss = document.getElementById("s-start").value, se = document.getElementById("s-end").value;
+        if (ss && se) { await updateChild({ school_start: ss, school_end: se }); toast("Шкільний час: " + ss + " – " + se); }
+      }
+      if (kind === "break-time") {
+        var brs = (curChild().school_breaks || []).map(function (b) { return { start: b.start, end: b.end }; });
+        brs[+el.getAttribute("data-i")][el.getAttribute("data-f")] = el.value;
+        await updateChild({ school_breaks: brs });
+      }
+      if (kind === "unl-night") {
+        await updateChild({ unlimited_at_night: el.checked });
       }
       if (kind === "night-time") {
         var s = document.getElementById("n-start").value, en = document.getElementById("n-end").value;
