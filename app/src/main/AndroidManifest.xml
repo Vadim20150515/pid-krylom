@@ -4,6 +4,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
@@ -44,6 +45,7 @@
         <activity
             android:name=".BlockActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="ua.pidkrylom.block" />
@@ -54,7 +56,8 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="ua.pidkrylom.lock"
-            android:showWhenLocked="true" />
+            android:showWhenLocked="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".InstallActivity"
@@ -63,6 +66,18 @@
             android:launchMode="singleTask"
             android:taskAffinity="ua.pidkrylom.install"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".StoreActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ua.pidkrylom.store"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".GoodbyeActivity"
+            android:exported="false" />
 
         <service
             android:name=".GuardService"

@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        if (Build.VERSION.SDK_INT >= 33 && prefs.token != null &&
+            checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
         route()
     }
 
@@ -271,7 +274,12 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hint(col: LinearLayout, text: String) {
+        col.addView(Ui.label(this, "ⓘ  $text", size = 14f))
+    }
+
     private fun todayTab(col: LinearLayout, rules: Rules) {
+        hint(col, "Скільки часу ти провів(ла) в телефоні сьогодні і в яких додатках. Смужка показує, скільки лишилося до ліміту.")
         val usage = Usage.todayByApp(this)
         val labels = Usage.launcherApps(this)
         val perApp = labels.keys.map { it to ((usage[it] ?: 0L) / 60_000L).toInt() }
@@ -302,6 +310,13 @@ class MainActivity : Activity() {
     }
 
     private fun rulesTab(col: LinearLayout, rules: Rules) {
+        hint(col, "Правила, які встановили батьки. Потрібно більше часу чи новий додаток? Попроси батьків: кнопки є тут і на екрані блокування.")
+        if (rules.approveInstalls) {
+            col.addView(Ui.secondary(this, if (rules.installWindow()) "Можна встановлювати додатки зараз" else "Попросити новий додаток") {
+                if (rules.installWindow()) packageManager.getLaunchIntentForPackage("com.android.vending")?.let { startActivity(it) }
+                else startActivity(Intent(this, StoreActivity::class.java))
+            })
+        }
         val labels = Usage.launcherApps(this)
         fun name(pkg: String) = labels[pkg] ?: rules.labels[pkg] ?: pkg
         fun line(card: LinearLayout, title: String, value: String, warn: Boolean = false) =
@@ -312,7 +327,8 @@ class MainActivity : Activity() {
             line(this, "Блокування телефону", if (rules.isLockedNow()) "увімкнено" else "немає", rules.isLockedNow())
             line(this, "Ліміт на день", rules.dailyLimitMin?.let { fmt(it) } ?: "без ліміту")
             line(this, "Нічний режим", if (rules.nightEnabled) "${rules.nightStartText} – ${rules.nightEndText}" else "вимкнено")
-            line(this, "Нові додатки", if (rules.approveInstalls) "з дозволу батьків" else "можна встановлювати")
+            line(this, "Нові додатки", if (!rules.approveInstalls) "можна встановлювати" else if (rules.installWindow()) "можна зараз (дозволено)" else "з дозволу батьків")
+            if (rules.isPhoneFree()) line(this, "Додатковий час", "до ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(rules.freeUntilMs ?: 0L))}")
         })
 
         col.addView(Ui.sectionTitle(this, "ЗАБЛОКОВАНІ ДОДАТКИ"))
@@ -336,6 +352,7 @@ class MainActivity : Activity() {
     }
 
     private fun settingsTab(col: LinearLayout, rules: Rules) {
+        hint(col, "Твої дані. Тут же можна попросити батьків вимкнути батьківський контроль.")
         col.addView(Ui.card(this).apply {
             addView(Ui.usageRow(this@MainActivity, "Ім'я", prefs.childName))
             addView(Ui.usageRow(this@MainActivity, "Телефон", Prefs.deviceName()))
@@ -382,18 +399,10 @@ class MainActivity : Activity() {
     }
 
     private fun finishRemoval() {
-        val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val admin = Usage.adminComponent(this)
-        if (dpm.isDeviceOwnerApp(packageName)) {
-            runCatching { dpm.setPackagesSuspended(admin, prefs.suspended.toTypedArray(), false) }
-            prefs.suspended = emptySet()
-            @Suppress("DEPRECATION")
-            runCatching { dpm.clearDeviceOwnerApp(packageName) }
-        }
-        runCatching { dpm.removeActiveAdmin(admin) }
-        prefs.clearChild()
+        GoodbyeActivity.release(this)
         GuardService.instance?.syncSoon()
-        showRemoved()
+        startActivity(Intent(this, GoodbyeActivity::class.java))
+        finish()
     }
 
     private fun showRemoved() {

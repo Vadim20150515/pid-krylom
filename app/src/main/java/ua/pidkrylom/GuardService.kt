@@ -44,6 +44,13 @@ class GuardService : AccessibilityService() {
             "com.samsung.android.packageinstaller", "com.google.android.permissioncontroller",
         )
 
+        /** Магазини й установники додатків */
+        private val STORES = setOf(
+            "com.android.vending", "com.android.packageinstaller", "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller", "com.sec.android.app.samsungapps", "com.huawei.appmarket",
+            "com.xiaomi.market", "com.aurora.store", "com.uptodown", "com.apkpure.aegon",
+        )
+
         /** Рядок адреси в популярних браузерах */
         private val URL_BARS = mapOf(
             "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
@@ -104,12 +111,18 @@ class GuardService : AccessibilityService() {
         rules = Rules.fromString(prefs.rulesJson)
         wasLocked = rules.isLockedNow()
         homes = Usage.homePackages(this)
-        callApps = PhoneLock.callApps(this)
+        callApps = PhoneLock.callApps(this) + keyboards()
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(packageReceiver, filter)
         handler.post(tick)
     }
+
+    /** Клавіатури теж не блокуємо: інакше не написати батькам */
+    private fun keyboards(): Set<String> = runCatching {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.enabledInputMethodList.map { it.packageName }.toSet()
+    }.getOrDefault(emptySet())
 
     override fun onDestroy() {
         running = false
@@ -121,6 +134,11 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    /** Перечитати правила, збережені щойно (напр. після коду батьків) */
+    fun reloadRules() {
+        rules = Rules.fromString(prefs.rulesJson)
+    }
 
     /** Негайна синхронізація (напр. після вимкнення контролю) */
     fun syncSoon() {
@@ -139,12 +157,18 @@ class GuardService : AccessibilityService() {
         try {
             val r = Api.poll(token)
             if (r.optString("error") == "unknown_device") {
-                // Батьки видалили дитину або дали код на вимкнення — захист знято
-                prefs.clearChild()
+                // Батьки вимкнули контроль — знімаємо захист і Бубо прощається
+                val wasLinked = rules.linked
+                applySuspensionOff()
+                GoodbyeActivity.release(this)
                 rules = Rules(null)
-                applySuspension()
+                if (wasLinked) handler.post {
+                    startActivity(Intent(this, GoodbyeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                }
                 return
             }
+            val answers = r.optJSONArray("answers")
+            if (answers != null) for (i in 0 until answers.length()) Notifier.answer(this, answers.getJSONObject(i))
             prefs.rulesJson = r.toString()
             if (r.optString("name").isNotEmpty()) prefs.childName = r.optString("name")
             rules = Rules(r)
@@ -190,6 +214,13 @@ class GuardService : AccessibilityService() {
         if (!Usage.isAdminActive(this)) return
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         handler.post { runCatching { dpm.lockNow() } }
+    }
+
+    private fun applySuspensionOff() {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        if (!dpm.isDeviceOwnerApp(packageName)) return
+        runCatching { dpm.setPackagesSuspended(Usage.adminComponent(this), prefs.suspended.toTypedArray(), false) }
+        prefs.suspended = emptySet()
     }
 
     /**
@@ -241,6 +272,15 @@ class GuardService : AccessibilityService() {
 
     /** true — додаток заблоковано */
     private fun enforce(pkg: String): Boolean {
+        // Магазин додатків: спершу треба дозвіл батьків
+        if (rules.linked && rules.approveInstalls && !rules.installWindow() && pkg in STORES && !prefs.inSetup()) {
+            val now = System.currentTimeMillis()
+            if (now - lastBlockAt < 800) return true
+            lastBlockAt = now
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            startActivity(Intent(this, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            return true
+        }
         if (rules.linked && pkg in rules.pending && pkg != packageName) {
             performGlobalAction(GLOBAL_ACTION_HOME)
             showInstallPrompt(pkg)
@@ -260,6 +300,7 @@ class GuardService : AccessibilityService() {
         val daily = r.dailyLimitMin
         if (daily != null && totalMinutes() >= daily) return "Час у телефоні на сьогодні закінчився."
         if (pkg in r.pending) return "Цей додаток чекає дозволу батьків."
+        if (r.isAppFree(pkg)) return null
         if (pkg in r.blocked) return "Цей додаток заблокували батьки."
         val limit = r.limits[pkg]
         if (limit != null && minutes(pkg) >= limit) return "Ліміт часу для цього додатку на сьогодні закінчився."
@@ -300,6 +341,7 @@ class GuardService : AccessibilityService() {
             Intent(this, BlockActivity::class.java)
                 .putExtra(BlockActivity.EXTRA_REASON, reason)
                 .putExtra(BlockActivity.EXTRA_APP, label)
+                .putExtra(BlockActivity.EXTRA_PACKAGE, pkg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         )
     }

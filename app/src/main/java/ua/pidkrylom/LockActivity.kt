@@ -27,6 +27,8 @@ class LockActivity : Activity() {
     private var homes: Set<String> = emptySet()
     private var totalMin = 0
     private var lastUsageAt = 0L
+    /** "main" — головний екран, "ask" — просимо ще часу, "sent" — запит надіслано */
+    private var mode = "main"
 
     private val tick = object : Runnable {
         override fun run() {
@@ -41,7 +43,7 @@ class LockActivity : Activity() {
                 finish()
                 return
             }
-            if (reason != shown) render(rules, reason)
+            if (mode == "main" && reason != shown) render(rules, reason)
             timer?.text = detail(rules, reason)
             handler.postDelayed(this, 1000)
         }
@@ -80,11 +82,45 @@ class LockActivity : Activity() {
         col.addView(Ui.label(this, "Дзвонити можна завжди. Якщо щось сталося, телефонуй батькам.", size = 14f).apply {
             gravity = Gravity.CENTER
         })
-        col.addView(Ui.primary(this, "Подзвонити") {
-            runCatching { startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        })
+        col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
+        col.addView(Ui.secondary(this, "Подзвонити") { call() })
         setContentView(root)
         Ui.animateIn(col)
+    }
+
+    private fun call() {
+        runCatching { startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    private fun showAsk() {
+        mode = "ask"
+        val (root, col) = Ui.screen(this)
+        col.addView(Ui.header(this))
+        col.addView(Ui.owl(this, 100))
+        col.addView(Ui.bubble(this, "Попросити ще часу", "Обери, скільки часу потрібно, і напиши батькам. Або батьки можуть ввести свій код."))
+        Ask.time(this, col, null, "Телефон", onSent = { showSent() }, onGranted = { finish() })
+        col.addView(Ui.quiet(this, "Назад") { backToMain() })
+        setContentView(root)
+        Ui.animateIn(col)
+    }
+
+    private fun showSent() {
+        mode = "sent"
+        val (root, col) = Ui.screen(this)
+        col.addView(Ui.header(this))
+        col.addView(Ui.owl(this).also { Ui.breathe(it) })
+        col.addView(Ui.bubble(this, "Запит надіслано!", "Чекаю відповіді батьків. Якщо вони дадуть ще часу, цей екран зникне сам."))
+        col.addView(Ui.spacer(this))
+        col.addView(Ui.secondary(this, "Подзвонити") { call() })
+        col.addView(Ui.quiet(this, "Назад") { backToMain() })
+        setContentView(root)
+        Ui.animateIn(col)
+    }
+
+    private fun backToMain() {
+        mode = "main"
+        val rules = Rules.fromString(prefs.rulesJson)
+        render(rules, PhoneLock.reason(rules, totalMin) ?: PhoneLock.LOCKED)
     }
 
     private fun detail(rules: Rules, reason: PhoneLock): String = when (reason) {

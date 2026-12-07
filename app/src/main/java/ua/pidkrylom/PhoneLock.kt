@@ -12,6 +12,7 @@ enum class PhoneLock(val title: String) {
     companion object {
         fun reason(rules: Rules, totalMin: Int): PhoneLock? {
             if (!rules.linked) return null
+            if (rules.isPhoneFree()) return null
             if (rules.isLockedNow()) return LOCKED
             if (rules.isNightNow()) return NIGHT
             val daily = rules.dailyLimitMin

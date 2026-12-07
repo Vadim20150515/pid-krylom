@@ -19,11 +19,18 @@ class Rules(json: JSONObject?) {
     private val nightStart: Int = minutesOf(nightStartText)
     private val nightEnd: Int = minutesOf(nightEndText)
     val approveInstalls: Boolean = json?.optBoolean("approve_installs") ?: false
+    /** Батьки дали ще часу для всього телефону — до цього моменту (мс) */
+    val freeUntilMs: Long? = json?.let { if (it.isNull("free_until_ms") || !it.has("free_until_ms")) null else it.optLong("free_until_ms") }
+    /** Батьки дозволили встановлювати додатки — до цього моменту (мс) */
+    val installUntilMs: Long? = json?.let { if (it.isNull("install_until_ms") || !it.has("install_until_ms")) null else it.optLong("install_until_ms") }
+    val pendingTime: Boolean = json?.optBoolean("pending_time") ?: false
     val removeRequested: Boolean = json?.optBoolean("remove_requested") ?: false
     val blocked: Set<String>
     val pending: Set<String>
     val limits: Map<String, Int>
     val labels: Map<String, String>
+    /** Додатковий час для окремих додатків: пакет → до коли (мс) */
+    val appFreeUntil: Map<String, Long>
     val sites: List<String>
 
     init {
@@ -31,6 +38,7 @@ class Rules(json: JSONObject?) {
         val p = mutableSetOf<String>()
         val l = mutableMapOf<String, Int>()
         val lab = mutableMapOf<String, String>()
+        val free = mutableMapOf<String, Long>()
         val apps = json?.optJSONArray("apps")
         if (apps != null) {
             for (i in 0 until apps.length()) {
@@ -40,17 +48,23 @@ class Rules(json: JSONObject?) {
                 if (a.optBoolean("pending")) p += pkg
                 if (!a.isNull("limit_min") && a.has("limit_min")) l[pkg] = a.optInt("limit_min")
                 a.optString("label").takeIf { it.isNotEmpty() && it != "null" }?.let { lab[pkg] = it }
+                if (a.has("free_until_ms") && !a.isNull("free_until_ms")) free[pkg] = a.optLong("free_until_ms")
             }
         }
         blocked = b
         pending = p
         limits = l
         labels = lab
+        appFreeUntil = free
         val s = mutableListOf<String>()
         val arr = json?.optJSONArray("sites")
         if (arr != null) for (i in 0 until arr.length()) s += arr.optString(i).lowercase()
         sites = s
     }
+
+    fun isPhoneFree(): Boolean = (freeUntilMs ?: 0L) > System.currentTimeMillis()
+    fun isAppFree(pkg: String): Boolean = (appFreeUntil[pkg] ?: 0L) > System.currentTimeMillis()
+    fun installWindow(): Boolean = (installUntilMs ?: 0L) > System.currentTimeMillis()
 
     /** Заблоковано зараз (з урахуванням часу блокування) */
     fun isLockedNow(): Boolean = locked && (lockedUntilMs == null || lockedUntilMs > System.currentTimeMillis())

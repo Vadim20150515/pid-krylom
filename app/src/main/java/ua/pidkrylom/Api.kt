@@ -67,4 +67,19 @@ object Api {
 
     fun confirmRemoval(token: String, code: String): JSONObject =
         rpc("child_confirm_removal", JSONObject().put("p_token", token).put("p_code", code))
+
+    /** Попросити ще часу: pkg = null — для всього телефону */
+    fun requestTime(token: String, pkg: String?, label: String, minutes: Int, message: String): JSONObject =
+        rpc("child_request_time", JSONObject().put("p_token", token).put("p_package", pkg ?: JSONObject.NULL)
+            .put("p_label", label).put("p_minutes", minutes).put("p_message", message))
+
+    /** Попросити дозволу встановити новий додаток */
+    fun requestStore(token: String, name: String, message: String): JSONObject =
+        rpc("child_request_store", JSONObject().put("p_token", token).put("p_name", name).put("p_message", message))
+
+    /** Код батьків одразу дає дозвіл: kind = "time" або "store" */
+    fun pinGrant(token: String, kind: String, pkg: String?, label: String, minutes: Int?, pin: String): JSONObject =
+        rpc("child_pin_grant", JSONObject().put("p_token", token).put("p_kind", kind)
+            .put("p_package", pkg ?: JSONObject.NULL).put("p_label", label)
+            .put("p_minutes", minutes ?: JSONObject.NULL).put("p_pin", pin))
 }
