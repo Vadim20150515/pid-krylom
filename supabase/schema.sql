@@ -590,3 +590,6 @@ grant execute on function public.child_redeem(text, text, text)          to anon
 grant execute on function public.child_request_removal(text)             to anon, authenticated;
 grant execute on function public.child_confirm_removal(text, text)       to anon, authenticated;
 grant execute on function public.parent_resolve_request(bigint, boolean) to authenticated;
+
+-- Оновити кеш API, щоб нові колонки одразу стали доступні
+notify pgrst, 'reload schema';
