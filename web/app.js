@@ -24,10 +24,10 @@
   // ---------- Стан ----------
   var S = {
     user: null, profile: null, children: [], cur: null, tab: "overview",
-    apps: [], sites: [], events: [],
+    apps: [], sites: [], events: [], requests: [],
     authMode: params.get("mode") === "reg" ? "reg" : "login",
     regName: params.get("name") || "", regRole: params.get("role") === "mom" ? "mom" : "dad",
-    authMsg: "", add: null, confirmDelete: false, busy: false
+    authMsg: "", add: null, lock: null, confirmDelete: false, busy: false, animate: true
   };
 
   // ---------- Допоміжні ----------
@@ -48,6 +48,7 @@
     if (m < 60) return m + " хв";
     return Math.floor(m / 60) + " год" + (m % 60 ? " " + (m % 60) + " хв" : "");
   }
+  function hhmm(d) { return d.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" }); }
   function ago(ts) {
     if (!ts) return "ще не виходив на зв'язок";
     var s = (Date.now() - new Date(ts).getTime()) / 1000;
@@ -70,10 +71,16 @@
     s = s.split(/[\/?#:]/)[0];
     return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(s) ? s : "";
   }
+  function fmtCode(c) { return c && c.length === 6 ? c.slice(0, 3) + " " + c.slice(3) : c; }
   function curChild() {
     for (var i = 0; i < S.children.length; i++) if (S.children[i].id === S.cur) return S.children[i];
     return null;
   }
+  /** Чи заблоковано зараз (з урахуванням часу) */
+  function isLocked(k) {
+    return !!(k && k.locked && (!k.locked_until || new Date(k.locked_until).getTime() > Date.now()));
+  }
+  function reqsFor(id) { return S.requests.filter(function (r) { return r.child_id === id; }); }
   function fail(err) {
     console.error(err);
     toast("Помилка: " + (err && err.message ? err.message : "немає зв'язку"));
@@ -88,8 +95,15 @@
     if (c.error) return fail(c.error);
     S.children = c.data || [];
     if (!curChild()) S.cur = S.children.length ? S.children[0].id : null;
+    await loadRequests();
     await loadChild();
+    S.animate = true;
     render();
+  }
+
+  async function loadRequests() {
+    var r = await sb.from("requests").select("*").eq("status", "pending").order("created_at", { ascending: false });
+    S.requests = r.error ? [] : (r.data || []);
   }
 
   async function loadChild() {
@@ -105,22 +119,36 @@
   }
 
   async function refresh() {
-    if (!S.user || S.add) return;
+    if (!S.user || S.add || S.lock) return;
     var a = document.activeElement;
     if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return;
     var c = await sb.from("children").select("*").order("created_at");
     if (!c.error) S.children = c.data || [];
+    if (!curChild()) S.cur = S.children.length ? S.children[0].id : null;
+    await loadRequests();
     await loadChild();
+    S.animate = false;
     render();
   }
   setInterval(refresh, 15000);
+
+  // Зворотний відлік блокування в заголовку
+  setInterval(function () {
+    var el = document.getElementById("lock-left");
+    var k = curChild();
+    if (!el || !k || !k.locked_until) return;
+    var left = Math.max(0, Math.round((new Date(k.locked_until).getTime() - Date.now()) / 1000));
+    if (left === 0) { refresh(); return; }
+    var h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+    el.textContent = (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+  }, 1000);
 
   // ---------- Вхід і реєстрація ----------
   function renderAuth() {
     who.innerHTML = IN_APP ? "" : '<a class="btn" href="./">На головну</a>';
     var reg = S.authMode === "reg";
     var h = '<main style="padding:48px 20px;display:flex;justify-content:center">' +
-      '<form class="card stack" id="auth-form" style="width:100%;max-width:440px;padding:32px">' +
+      '<form class="card stack fade-in" id="auth-form" style="width:100%;max-width:440px;padding:32px">' +
       '<div class="seg"><button type="button" data-act="auth-login" class="' + (reg ? "" : "on") + '">Вхід</button>' +
       '<button type="button" data-act="auth-reg" class="' + (reg ? "on" : "") + '">Реєстрація</button></div>' +
       "<h1 style=\"font-size:26px;font-weight:800\">" + (reg ? "Реєстрація батьків" : "Вхід для батьків") + "</h1>";
@@ -183,35 +211,47 @@
     who.innerHTML = '<span class="muted" style="font-size:15px">' + esc(roleLabel + " " + ((S.profile && S.profile.name) || "")) + '</span><button class="btn small" data-act="logout">Вийти</button>';
 
     var k = curChild();
+    var anim = S.animate ? " fade-in" : "";
     var h = '<main class="wrap" style="padding-top:28px;padding-bottom:56px;display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start">';
     // Бокове меню
-    h += '<aside class="side"><div class="card" style="padding:14px;display:flex;flex-direction:column;gap:6px"><div class="muted" style="font-size:13px;font-weight:700;padding:4px 8px">ДІТИ</div>';
+    h += '<aside class="side' + anim + '"><div class="card" style="padding:14px;display:flex;flex-direction:column;gap:6px"><div class="muted" style="font-size:13px;font-weight:700;padding:4px 8px">ДІТИ</div>';
     S.children.forEach(function (c) {
-      h += '<button class="kid ' + (c.id === S.cur ? "on" : "") + '" data-act="pick-kid" data-id="' + c.id + '"><b style="font-size:15px">' + esc(c.name) + '</b><div class="muted" style="font-size:13px">' + esc(c.device_model || "Android") + "</div></button>";
+      var n = reqsFor(c.id).length;
+      h += '<button class="kid ' + (c.id === S.cur ? "on" : "") + '" data-act="pick-kid" data-id="' + c.id + '"><b style="font-size:15px">' + esc(c.name) + "</b>" +
+        (n ? '<span class="badge" aria-label="запитів: ' + n + '">' + n + "</span>" : "") +
+        '<div class="muted" style="font-size:13px">' + esc(c.device_model || "Android") + (isLocked(c) ? " · заблоковано" : "") + "</div></button>";
     });
     h += '<button class="btn small" style="margin-top:4px;border-style:dashed" data-act="add-start">+ Додати дитину</button></div>';
     if (k) {
+      var nReq = reqsFor(k.id).length;
       var tabs = [["overview", "Огляд"], ["apps", "Додатки"], ["limits", "Ліміти часу"], ["sites", "Сайти"], ["account", "Акаунт дитини"]];
       h += '<nav class="card nav" style="padding:8px">' + tabs.map(function (t) {
-        return '<button class="' + (S.tab === t[0] ? "on" : "") + '" data-act="tab" data-tab="' + t[0] + '">' + t[1] + "</button>";
+        return '<button class="' + (S.tab === t[0] ? "on" : "") + '" data-act="tab" data-tab="' + t[0] + '">' + t[1] +
+          (t[0] === "overview" && nReq ? '<span class="badge">' + nReq + "</span>" : "") + "</button>";
       }).join("") + "</nav>";
     }
-    h += "</aside><section class=\"content\">";
+    h += '</aside><section class="content' + anim + '">';
 
     if (!k) {
-      h += '<div class="card stack" style="align-items:flex-start"><img src="bubo.svg" alt="" width="72" height="72"><h1 style="font-size:26px;font-weight:800">Додайте першу дитину</h1>' +
+      h += '<div class="card stack" style="align-items:flex-start"><img src="bubo.svg" alt="" width="72" height="72" class="float"><h1 style="font-size:26px;font-weight:800">Додайте першу дитину</h1>' +
         '<p class="muted" style="margin:0">Встановіть «Під Крилом» на Android-телефон дитини, оберіть «Я дитина», і Бубо покаже код. Введіть його тут.</p>' +
         '<div class="row"><button class="btn primary" data-act="add-start">Ввести код</button>' + (IN_APP ? "" : '<a class="btn" href="' + esc(CFG.APK_URL) + '">Завантажити APK</a>') + "</div></div>";
     } else {
       var online = k.last_seen && (Date.now() - new Date(k.last_seen).getTime()) < 120000;
+      var locked = isLocked(k);
       h += '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px"><div>' +
         '<h1 style="font-size:30px;font-weight:800">' + esc(k.name) + "</h1>" +
         '<div class="row" style="gap:8px;margin-top:6px"><span class="muted" style="font-size:15px">' + esc(k.device_model || "Android") + " · " + ago(k.last_seen) + "</span>" +
-        (k.locked ? '<span class="pill red">Телефон заблоковано</span>' : "") +
         (k.last_seen && !k.protection_ok ? '<span class="pill red">Захист не налаштовано</span>' : (online ? '<span class="pill green">Захист працює</span>' : "")) +
         "</div></div>" +
-        (k.locked ? '<button class="btn ok big" data-act="lock">Розблокувати телефон</button>' : '<button class="btn danger big" data-act="lock">Заблокувати телефон</button>') +
+        (locked ? '<button class="btn ok big" data-act="unlock">Розблокувати телефон</button>' : '<button class="btn danger big" data-act="lock-start">Заблокувати телефон</button>') +
         "</div>";
+      if (locked) {
+        h += '<div class="lockbar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>' +
+          (k.locked_until
+            ? "Телефон заблоковано до " + hhmm(new Date(k.locked_until)) + ' · залишилось <span id="lock-left">…</span>'
+            : "Телефон заблоковано, поки ви не розблокуєте") + "</div>";
+      }
       h += renderTab(k);
     }
     h += "</section></main>";
@@ -219,19 +259,43 @@
     renderModal();
   }
 
+  function renderRequests(k) {
+    var list = reqsFor(k.id);
+    if (!list.length) return "";
+    var h = '<div class="card stack" style="border:1px solid #F2C46B;background:rgba(255,246,229,.9)"><h3 style="font-size:17px">Запити дитини (' + esc(k.name) + ')<span class="badge">' + list.length + "</span></h3>";
+    list.forEach(function (r) {
+      h += '<div class="req" style="padding-top:12px;border-top:1px solid #F5E1BC">';
+      if (r.kind === "install") {
+        h += "<div><b>" + esc(r.label || r.package) + "</b> — новий додаток, чекає вашого дозволу</div>" +
+          (r.message ? '<div style="background:#fff;border-radius:10px;padding:10px 12px">' + esc(k.name) + " пише: «" + esc(r.message) + "»</div>" : (r.asked ? '<div class="muted">Дитина просить дозволу.</div>' : "")) +
+          '<div class="muted" style="font-size:14px">Можете натиснути кнопку або сказати дитині код:</div><div class="code-chip">' + esc(fmtCode(r.code)) + "</div>" +
+          '<div class="row"><button class="btn ok" data-act="req-yes" data-id="' + r.id + '">Дозволити</button><button class="btn" data-act="req-no" data-id="' + r.id + '">Заборонити</button></div>';
+      } else {
+        h += "<div><b>" + esc(k.name) + " просить вимкнути батьківський контроль</b></div>" +
+          '<div class="muted" style="font-size:14px">Якщо згодні, скажіть дитині цей код. Після цього захист вимкнеться, а дані дитини буде видалено.</div><div class="code-chip">' + esc(fmtCode(r.code)) + "</div>" +
+          '<div class="row"><button class="btn" data-act="req-no" data-id="' + r.id + '">Відхилити</button><button class="btn danger" data-act="req-yes" data-id="' + r.id + '">Вимкнути зараз</button></div>';
+      }
+      h += "</div>";
+    });
+    return h + "</div>";
+  }
+
   function renderTab(k) {
     var h = "";
     if (S.tab === "overview") {
+      h += renderRequests(k);
       var blocked = S.apps.filter(function (a) { return a.blocked; }).length;
       h += '<div class="row" style="align-items:stretch">' +
-        '<div class="card stat"><span class="muted" style="font-size:14px">Сьогодні в телефоні</span><b>' + fmtMin(k.usage_today_min) + '</b><span class="muted" style="font-size:14px">ліміт: ' + fmtMin(k.daily_limit_min) + "</span></div>" +
-        '<div class="card stat"><span class="muted" style="font-size:14px">Заблоковано додатків</span><b>' + blocked + "</b></div>" +
-        '<div class="card stat"><span class="muted" style="font-size:14px">Заборонених сайтів</span><b>' + S.sites.length + "</b></div></div>";
+        '<div class="card stat lift"><span class="muted" style="font-size:14px">Сьогодні в телефоні</span><b>' + fmtMin(k.usage_today_min) + '</b><span class="muted" style="font-size:14px">ліміт: ' + fmtMin(k.daily_limit_min) + "</span></div>" +
+        '<div class="card stat lift"><span class="muted" style="font-size:14px">Заблоковано додатків</span><b>' + blocked + "</b></div>" +
+        '<div class="card stat lift"><span class="muted" style="font-size:14px">Заборонених сайтів</span><b>' + S.sites.length + "</b></div></div>";
       h += '<div class="card"><h3 style="font-size:17px;margin-bottom:8px">Найбільше часу сьогодні</h3>';
       var top = S.apps.filter(function (a) { return a.used_today_min > 0; }).slice(0, 6);
       if (!top.length) h += '<p class="muted" style="margin:0">Даних ще немає. Вони з\'являться, коли на телефоні дитини увімкнуть захист.</p>';
+      var max = top.length ? top[0].used_today_min : 1;
       top.forEach(function (a) {
-        h += '<div class="list-row" style="justify-content:space-between;padding:10px 0"><b style="font-weight:600">' + esc(a.label) + '</b><span class="muted">' + fmtMin(a.used_today_min) + "</span></div>";
+        h += '<div style="padding:10px 0;border-bottom:1px solid #EEF0F4"><div style="display:flex;justify-content:space-between"><b style="font-weight:600">' + esc(a.label) + '</b><span class="muted">' + fmtMin(a.used_today_min) + "</span></div>" +
+          '<div style="height:6px;background:#EEF0F4;border-radius:4px;margin-top:6px;overflow:hidden"><div style="height:100%;width:' + Math.round(a.used_today_min / max * 100) + '%;background:linear-gradient(90deg,#4C7BD9,#F2A541);border-radius:4px"></div></div></div>';
       });
       h += "</div>";
       if (S.events.length) {
@@ -241,18 +305,26 @@
       }
     }
     if (S.tab === "apps") {
+      h += '<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><b>Питати дозволу на нові додатки</b><div class="muted" style="font-size:14px">Новий додаток не відкриється, поки ви не дозволите. Дитина зможе ввести код або написати вам.</div></div>' +
+        '<button class="switch ' + (k.approve_installs ? "on" : "") + '" role="switch" aria-checked="' + !!k.approve_installs + '" aria-label="Питати дозволу на нові додатки" data-act="approve-toggle"></button></div>';
       h += '<div class="card" style="padding:8px 20px">';
       if (!S.apps.length) h += '<p class="muted">Список додатків з\'явиться за хвилину після того, як на телефоні дитини увімкнуть захист.</p>';
       var opts = [["", "Без ліміту"], ["15", "15 хв"], ["30", "30 хв"], ["60", "1 год"], ["120", "2 год"]];
       S.apps.forEach(function (a) {
-        h += '<div class="list-row"><div style="flex:1 1 180px;min-width:0"><b>' + esc(a.label) + '</b><div class="muted" style="font-size:13px">сьогодні ' + fmtMin(a.used_today_min) + "</div></div>" +
-          '<label style="display:flex;align-items:center;gap:8px;margin:0;font-weight:500" class="muted">Ліміт <select class="field" style="height:38px;width:auto" data-change="app-limit" data-pkg="' + esc(a.package) + '">' +
-          opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(a.limit_min || "") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") +
-          "</select></label>" +
-          (a.blocked
-            ? '<button class="btn small blocked" style="min-width:140px" aria-pressed="true" data-act="app-block" data-pkg="' + esc(a.package) + '">Заблоковано</button>'
-            : '<button class="btn small" style="min-width:140px" aria-pressed="false" data-act="app-block" data-pkg="' + esc(a.package) + '">Заблокувати</button>') +
-          "</div>";
+        h += '<div class="list-row"><div style="flex:1 1 180px;min-width:0"><b>' + esc(a.label) + "</b>" + (a.pending ? ' <span class="pill" style="background:#FFF6E5;color:#8A5A00">Чекає дозволу</span>' : "") +
+          '<div class="muted" style="font-size:13px">сьогодні ' + fmtMin(a.used_today_min) + "</div></div>";
+        if (a.pending) {
+          var req = S.requests.filter(function (r) { return r.package === a.package && r.child_id === k.id; })[0];
+          h += req ? '<div class="row" style="gap:8px"><button class="btn small ok" data-act="req-yes" data-id="' + req.id + '">Дозволити</button><button class="btn small" data-act="req-no" data-id="' + req.id + '">Заборонити</button></div>' : "";
+        } else {
+          h += '<label style="display:flex;align-items:center;gap:8px;margin:0;font-weight:500" class="muted">Ліміт <select class="field" style="height:38px;width:auto" data-change="app-limit" data-pkg="' + esc(a.package) + '">' +
+            opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(a.limit_min || "") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") +
+            "</select></label>" +
+            (a.blocked
+              ? '<button class="btn small blocked" style="min-width:140px" aria-pressed="true" data-act="app-block" data-pkg="' + esc(a.package) + '">Заблоковано</button>'
+              : '<button class="btn small" style="min-width:140px" aria-pressed="false" data-act="app-block" data-pkg="' + esc(a.package) + '">Заблокувати</button>');
+        }
+        h += "</div>";
       });
       h += "</div>";
     }
@@ -264,7 +336,7 @@
           return '<button class="btn ' + (on ? "on" : "") + '" aria-pressed="' + on + '" data-act="daily" data-v="' + (o[0] || "") + '">' + o[1] + "</button>";
         }).join("") + "</div></div>";
       h += '<div class="card stack"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px"><div><h3 style="font-size:17px">Нічний режим</h3><p class="muted" style="margin:4px 0 0;font-size:14px">У цей час телефон заблоковано.</p></div>' +
-        (k.night_enabled ? '<button class="btn primary" aria-pressed="true" data-act="night">Увімкнено</button>' : '<button class="btn" aria-pressed="false" data-act="night">Вимкнено</button>') + "</div>" +
+        '<button class="switch ' + (k.night_enabled ? "on" : "") + '" role="switch" aria-checked="' + !!k.night_enabled + '" aria-label="Нічний режим" data-act="night"></button></div>' +
         '<div class="row"><div><label for="n-start">З</label><input class="field" type="time" id="n-start" data-change="night-time" value="' + esc((k.night_start || "21:00").slice(0, 5)) + '" style="width:140px"></div>' +
         '<div><label for="n-end">До</label><input class="field" type="time" id="n-end" data-change="night-time" value="' + esc((k.night_end || "07:00").slice(0, 5)) + '" style="width:140px"></div></div></div>';
     }
@@ -294,8 +366,44 @@
     return h;
   }
 
-  // ---------- Додавання дитини ----------
+  // ---------- Вікна: додати дитину, заблокувати телефон ----------
+  var LOCK_OPTS = [
+    { id: "15", label: "15 хвилин", min: 15 },
+    { id: "30", label: "30 хвилин", min: 30 },
+    { id: "60", label: "1 година", min: 60 },
+    { id: "120", label: "2 години", min: 120 },
+    { id: "morning", label: "До ранку", hint: "до 07:00" },
+    { id: "forever", label: "Поки не розблокую", hint: "вручну" },
+    { id: "custom", label: "Свій час", hint: "оберіть нижче" }
+  ];
+
+  function lockUntil(opt) {
+    var now = new Date();
+    if (opt === "forever") return null;
+    if (opt === "morning") {
+      var d = new Date(now); d.setHours(7, 0, 0, 0);
+      if (d <= now) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    if (opt === "custom") {
+      var mode = S.lock.customMode;
+      if (mode === "until") {
+        var t = (S.lock.customUntil || "").split(":");
+        if (t.length < 2) return undefined;
+        var u = new Date(now); u.setHours(+t[0], +t[1], 0, 0);
+        if (u <= now) u.setDate(u.getDate() + 1);
+        return u;
+      }
+      var mins = (parseInt(S.lock.customH || "0", 10) || 0) * 60 + (parseInt(S.lock.customM || "0", 10) || 0);
+      if (mins <= 0 || mins > 7 * 24 * 60) return undefined;
+      return new Date(now.getTime() + mins * 60000);
+    }
+    var o = LOCK_OPTS.filter(function (x) { return x.id === opt; })[0];
+    return new Date(now.getTime() + o.min * 60000);
+  }
+
   function renderModal() {
+    if (S.lock) return renderLockModal();
     var a = S.add;
     if (!a) { modalEl.innerHTML = ""; return; }
     var h = '<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Додати дитину">';
@@ -310,24 +418,129 @@
         '<div><label for="n-pass">Пароль дитини</label><div class="row" style="gap:8px;flex-wrap:nowrap"><input class="field mono" id="n-pass" required minlength="6" value="' + esc(a.pass) + '" style="flex:1 1 auto;min-width:0"><button type="button" class="btn" data-act="gen-pass-new">Придумати</button></div></div>' +
         '<button class="btn primary big" type="submit"' + (S.busy ? " disabled" : "") + ">Створити акаунт</button></form>";
     } else {
-      h += '<img src="bubo.svg" alt="" width="64" height="64"><h2 style="font-size:22px;font-weight:800">Готово!</h2>' +
+      h += '<img src="bubo.svg" alt="" width="64" height="64" class="float"><h2 style="font-size:22px;font-weight:800">Готово!</h2>' +
         '<p style="margin:0">Запишіть дані для входу ' + esc(a.name) + ':</p><div class="card mono" style="padding:14px">' + esc(a.email) + "<br>" + esc(a.pass) + "</div>" +
         '<p class="muted" style="margin:0;font-size:14px">Тепер на телефоні дитини Бубо попросить увімкнути три дозволи. Допоможіть їй це зробити.</p>' +
         '<button class="btn primary" data-act="add-close">Добре</button>';
     }
     if (a.step !== 3) h += '<button class="btn" style="border:none" data-act="add-close">' + (a.step === 2 ? "Пізніше" : "Скасувати") + "</button>";
     h += "</div></div>";
-    modalEl.innerHTML = h;
+    setModal(h, "Додати дитину");
     var f = modalEl.querySelector("input");
     if (f && a.step === 1) f.focus();
+  }
+
+  function renderLockModal() {
+    var L = S.lock, k = curChild();
+    var h = '<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Заблокувати телефон">';
+    if (L.step === "choose") {
+      h += '<h2 style="font-size:22px;font-weight:800">Ви впевнені, що хочете заблокувати телефон?</h2><div class="pill" style="align-self:flex-start">' + esc(k.name) + " · " + esc(k.device_model || "Android") + "</div>" +
+        '<p class="muted" style="margin:0;font-size:14px">Усі додатки закриються, на екрані буде «Час відпочити!». Дзвінки працюватимуть.</p>' +
+        '<div style="font-weight:700;font-size:14px">На скільки?</div><div class="opts">' +
+        LOCK_OPTS.map(function (o) {
+          return '<button type="button" class="btn ' + (L.opt === o.id ? "on" : "") + '" aria-pressed="' + (L.opt === o.id) + '" data-act="lock-opt" data-opt="' + o.id + '">' + o.label + (o.hint ? "<small>" + o.hint + "</small>" : "") + "</button>";
+        }).join("") + "</div>";
+      if (L.opt === "custom") {
+        h += '<div class="seg"><button type="button" data-act="lock-cmode" data-m="for" class="' + (L.customMode !== "until" ? "on" : "") + '">На стільки</button><button type="button" data-act="lock-cmode" data-m="until" class="' + (L.customMode === "until" ? "on" : "") + '">До часу</button></div>';
+        if (L.customMode === "until") {
+          h += '<div><label for="l-until">До котрої години</label><input class="field" type="time" id="l-until" data-change="lock-custom" value="' + esc(L.customUntil || "") + '"></div>';
+        } else {
+          h += '<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1"><label for="l-h">Годин</label><input class="field" type="number" min="0" max="168" id="l-h" data-change="lock-custom" value="' + esc(L.customH || "") + '" placeholder="0"></div>' +
+            '<div style="flex:1"><label for="l-m">Хвилин</label><input class="field" type="number" min="0" max="59" id="l-m" data-change="lock-custom" value="' + esc(L.customM || "") + '" placeholder="45"></div></div>';
+        }
+      }
+      var until = lockUntil(L.opt);
+      h += '<div class="muted" style="font-size:14px" id="lock-info" aria-live="polite">' + lockInfo(until) + "</div>" +
+        '<button class="btn danger big" id="lock-go" data-act="lock-go"' + (until === undefined ? " disabled" : "") + ">Так, заблокувати</button>" +
+        '<button class="btn" style="border:none" data-act="lock-cancel">Скасувати</button>';
+    } else if (L.step === "run") {
+      h += '<svg class="ring run" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="42"/><circle class="bar" cx="50" cy="50" r="42"/></svg>' +
+        '<h2 style="font-size:22px;font-weight:800;text-align:center">Блокую телефон…</h2><p class="muted" id="lock-step" style="margin:0;text-align:center">Надсилаю команду на телефон…</p>';
+    } else {
+      h += '<svg class="check" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" fill="#E6F4EC"/><path d="M32 52 l12 12 l24 -26" fill="none" stroke="#1E7B4F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '<h2 style="font-size:22px;font-weight:800;text-align:center">Телефон заблоковано</h2><p class="muted" style="margin:0;text-align:center">' +
+        (L.until ? "До " + hhmm(L.until) + ". Потім він розблокується сам." : "Поки ви не розблокуєте.") + " На телефоні дитини це спрацює за кілька секунд.</p>" +
+        '<button class="btn primary" data-act="lock-done">Добре</button>';
+    }
+    setModal(h + "</div></div>", "Заблокувати телефон");
+  }
+
+  /** Якщо вікно вже відкрите — оновлюємо лише вміст, щоб анімація не повторювалась */
+  function setModal(html, label) {
+    var open = modalEl.querySelector('.modal[aria-label="' + label + '"]');
+    if (open) {
+      var tmp = document.createElement("div");
+      tmp.innerHTML = html;
+      open.innerHTML = tmp.querySelector(".modal").innerHTML;
+    } else {
+      modalEl.innerHTML = html;
+    }
+  }
+
+  function lockInfo(until) {
+    if (until === undefined) return "Вкажіть час";
+    if (until === null) return "Телефон буде заблоковано, поки ви не натиснете «Розблокувати».";
+    return "Розблокується автоматично о " + hhmm(until) + (until.toDateString() !== new Date().toDateString() ? " (завтра)" : "") + ".";
+  }
+
+  // Свій час: оновлюємо підказку під час введення, не перемальовуючи вікно
+  document.addEventListener("input", function (e) {
+    if (!S.lock || !e.target.closest("[data-change=lock-custom]")) return;
+    var eh = document.getElementById("l-h"), emn = document.getElementById("l-m"), eu = document.getElementById("l-until");
+    if (eh) S.lock.customH = eh.value;
+    if (emn) S.lock.customM = emn.value;
+    if (eu) S.lock.customUntil = eu.value;
+    var until = lockUntil(S.lock.opt);
+    document.getElementById("lock-info").textContent = lockInfo(until);
+    document.getElementById("lock-go").disabled = until === undefined;
+  });
+
+  async function runLock() {
+    var L = S.lock;
+    var until = lockUntil(L.opt);
+    if (until === undefined) return;
+    L.step = "run"; L.until = until;
+    renderModal();
+    var steps = ["Надсилаю команду на телефон…", "Закриваю всі додатки…", "Вмикаю екран «Час відпочити!»…"];
+    var i = 0;
+    var t = setInterval(function () { i++; var el = document.getElementById("lock-step"); if (el && steps[i]) el.textContent = steps[i]; }, 1000);
+    var started = Date.now();
+    var r = await sb.from("children").update({ locked: true, locked_until: until ? until.toISOString() : null }).eq("id", S.cur);
+    var wait = Math.max(0, 3000 - (Date.now() - started));
+    await new Promise(function (res) { setTimeout(res, wait); });
+    clearInterval(t);
+    if (r.error) { S.lock = null; renderModal(); return fail(r.error); }
+    var k = curChild();
+    k.locked = true; k.locked_until = until ? until.toISOString() : null;
+    L.step = "done";
+    render();
   }
 
   // ---------- Дії ----------
   async function updateChild(fields) {
     var r = await sb.from("children").update(fields).eq("id", S.cur);
-    if (r.error) return fail(r.error);
+    if (r.error) { fail(r.error); return false; }
     var k = curChild();
     Object.keys(fields).forEach(function (key) { k[key] = fields[key]; });
+    S.animate = false;
+    render();
+    return true;
+  }
+
+  async function resolveRequest(id, approve) {
+    var r = await sb.rpc("parent_resolve_request", { p_id: id, p_approve: approve });
+    if (r.error) return fail(r.error);
+    var req = S.requests.filter(function (x) { return x.id === id; })[0];
+    if (req && req.kind === "remove" && approve) {
+      toast("Контроль вимкнено. Дитину видалено.");
+      S.cur = null;
+      await loadAll();
+      return;
+    }
+    toast(req && req.kind === "install" ? (req.label + (approve ? " дозволено" : " заборонено")) : "Запит відхилено");
+    await loadRequests();
+    await loadChild();
+    S.animate = false;
     render();
   }
 
@@ -351,11 +564,15 @@
         }
         case "child-phone": if (window.PkApp) window.PkApp.resetRole(); break;
         case "logout": await sb.auth.signOut(); break;
-        case "pick-kid": S.cur = el.getAttribute("data-id"); S.tab = "overview"; S.confirmDelete = false; await loadChild(); render(); break;
-        case "tab": S.tab = el.getAttribute("data-tab"); S.confirmDelete = false; render(); break;
-        case "lock":
-          await updateChild({ locked: !k.locked });
-          toast(k.locked ? "Телефон " + k.name + " заблоковано. Спрацює за кілька секунд." : "Телефон " + k.name + " розблоковано.");
+        case "pick-kid": S.cur = el.getAttribute("data-id"); S.tab = "overview"; S.confirmDelete = false; await loadChild(); S.animate = true; render(); break;
+        case "tab": S.tab = el.getAttribute("data-tab"); S.confirmDelete = false; S.animate = true; render(); break;
+        case "lock-start": S.lock = { step: "choose", opt: "30", customMode: "for" }; renderModal(); break;
+        case "lock-opt": S.lock.opt = el.getAttribute("data-opt"); renderModal(); break;
+        case "lock-cmode": S.lock.customMode = el.getAttribute("data-m"); renderModal(); break;
+        case "lock-cancel": case "lock-done": S.lock = null; renderModal(); break;
+        case "lock-go": await runLock(); break;
+        case "unlock":
+          if (await updateChild({ locked: false, locked_until: null })) toast("Телефон розблоковано: " + k.name);
           break;
         case "daily": {
           var v = el.getAttribute("data-v");
@@ -363,26 +580,33 @@
           break;
         }
         case "night": await updateChild({ night_enabled: !k.night_enabled }); break;
+        case "approve-toggle":
+          if (await updateChild({ approve_installs: !k.approve_installs }))
+            toast(k.approve_installs ? "Нові додатки тепер потребують вашого дозволу" : "Дитина може встановлювати додатки без дозволу");
+          break;
+        case "req-yes": await resolveRequest(+el.getAttribute("data-id"), true); break;
+        case "req-no": await resolveRequest(+el.getAttribute("data-id"), false); break;
         case "app-block": {
           var pkg = el.getAttribute("data-pkg");
           var app = S.apps.find(function (x) { return x.package === pkg; });
-          var r = await sb.from("child_apps").update({ blocked: !app.blocked }).eq("child_id", S.cur).eq("package", pkg);
+          var nb = !app.blocked;
+          var r = await sb.from("child_apps").update({ blocked: nb }).eq("child_id", S.cur).eq("package", pkg);
           if (r.error) return fail(r.error);
-          app.blocked = !app.blocked;
-          toast(app.label + (app.blocked ? " заблоковано" : " дозволено"));
-          render(); break;
+          app.blocked = nb;
+          toast(app.label + (nb ? " заблоковано" : " дозволено"));
+          S.animate = false; render(); break;
         }
         case "site-del": {
           var d = el.getAttribute("data-domain");
           var sd = await sb.from("blocked_sites").delete().eq("child_id", S.cur).eq("domain", d);
           if (sd.error) return fail(sd.error);
           S.sites = S.sites.filter(function (s) { return s.domain !== d; });
-          render(); break;
+          S.animate = false; render(); break;
         }
         case "gen-pass": document.getElementById("c-pass").value = genPass(); break;
         case "gen-pass-new": S.add.pass = genPass(); document.getElementById("n-pass").value = S.add.pass; break;
-        case "del-ask": S.confirmDelete = true; render(); break;
-        case "del-cancel": S.confirmDelete = false; render(); break;
+        case "del-ask": S.confirmDelete = true; S.animate = false; render(); break;
+        case "del-cancel": S.confirmDelete = false; S.animate = false; render(); break;
         case "del-kid": {
           var dk = await sb.from("children").delete().eq("id", S.cur);
           if (dk.error) return fail(dk.error);
@@ -430,7 +654,7 @@
         var r = await sb.from("blocked_sites").upsert({ child_id: S.cur, domain: d });
         if (r.error) return fail(r.error);
         toast(d + " заборонено");
-        await loadChild(); render(); return;
+        await loadChild(); S.animate = false; render(); return;
       }
       if (f.id === "code-form") {
         var code = document.getElementById("k-code").value.replace(/\D/g, "");
