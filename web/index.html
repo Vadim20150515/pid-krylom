@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Під Крилом — батьківський контроль для Android</title>
+<meta name="description" content="Блокуйте додатки, ставте ліміти часу, забороняйте сайти й блокуйте телефон дитини з комп'ютера або свого телефону.">
+<link rel="icon" href="bubo.svg">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="bubo.svg" alt="">Під Крилом</a>
+    <div class="row">
+      <a class="btn" id="dl-top" href="#download">Завантажити</a>
+      <a class="btn primary" href="app.html">Увійти</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="wrap" style="padding-top:64px;padding-bottom:48px;display:flex;flex-wrap:wrap;gap:48px;align-items:center">
+    <div style="flex:999 1 460px;min-width:0" class="stack">
+      <span class="pill" style="align-self:flex-start">Тільки для Android</span>
+      <h1 class="hero" style="font-size:52px;line-height:1.08;font-weight:800">Спокійні батьки. Здоровий час дитини в телефоні.</h1>
+      <p class="muted" style="font-size:19px;margin:0;max-width:560px">Блокуйте додатки, ставте ліміти часу, забороняйте сайти й блокуйте телефон дитини однією кнопкою: з комп'ютера або зі свого телефону.</p>
+      <div class="row" id="download">
+        <a class="btn primary big" id="dl" href="#">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+          Завантажити для Android</a>
+        <a class="btn big" href="app.html?mode=reg">Створити акаунт батьків</a>
+      </div>
+      <div class="muted" id="dl-note" style="font-size:14px">Android 8.0 і новіше · iPhone не підтримується</div>
+    </div>
+    <div style="flex:1 1 340px;min-width:0;display:flex;justify-content:center">
+      <div class="card" style="width:100%;max-width:380px;box-shadow:0 20px 40px rgba(18,26,43,.08);display:flex;flex-direction:column;gap:14px">
+        <div class="row"><img src="bubo.svg" alt="Совеня Бубо" width="52" height="52"><div><b>Софія · Samsung A54</b><div style="color:#1E7B4F;font-size:14px;font-weight:600">На зв'язку</div></div></div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid #EEF0F4;padding-top:12px"><span class="muted">Сьогодні в телефоні</span><b>2 год 10 хв / 3 год</b></div>
+        <div style="display:flex;justify-content:space-between"><span>TikTok</span><span style="color:#B42318;font-weight:600">Заблоковано</span></div>
+        <div style="display:flex;justify-content:space-between"><span>YouTube</span><span class="muted">Ліміт 1 год</span></div>
+        <div style="display:flex;justify-content:space-between"><span>Нічний режим</span><span class="muted">21:00 – 07:00</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" style="padding-bottom:56px">
+    <h2 style="font-size:32px;font-weight:800;margin-bottom:24px">Що вміє «Під Крилом»</h2>
+    <div class="row" style="align-items:stretch">
+      <div class="card" style="flex:1 1 240px"><b style="font-size:18px">Блокування додатків</b><p class="muted" style="margin:8px 0 0;font-size:15px">Будь-який додаток можна вимкнути, поки ви не дозволите знову.</p></div>
+      <div class="card" style="flex:1 1 240px"><b style="font-size:18px">Ліміти часу</b><p class="muted" style="margin:8px 0 0;font-size:15px">Загальний ліміт на день, ліміт на окремі додатки та нічний режим.</p></div>
+      <div class="card" style="flex:1 1 240px"><b style="font-size:18px">Заборонені сайти</b><p class="muted" style="margin:8px 0 0;font-size:15px">Ви додаєте адреси сайтів, і вони не відкриваються в браузерах дитини.</p></div>
+      <div class="card" style="flex:1 1 240px"><b style="font-size:18px">Блокування телефону</b><p class="muted" style="margin:8px 0 0;font-size:15px">Одна кнопка, і телефон дитини заблоковано. Дзвінки працюють.</p></div>
+    </div>
+  </section>
+
+  <section style="background:#fff;border-top:1px solid #E3E6EC;border-bottom:1px solid #E3E6EC">
+    <div class="wrap" style="padding-top:56px;padding-bottom:56px">
+      <h2 style="font-size:32px;font-weight:800;margin-bottom:24px">Як почати</h2>
+      <div class="row" style="align-items:flex-start;gap:24px">
+        <div style="flex:1 1 260px"><div style="width:40px;height:40px;border-radius:10px;background:#1B2A4A;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">1</div><b style="display:block;font-size:18px;margin-top:12px">Встановіть додаток дитині</b><p class="muted" style="margin:6px 0 0;font-size:15px">Завантажте APK на Android-телефон дитини й оберіть «Я дитина». Бубо покаже код.</p></div>
+        <div style="flex:1 1 260px"><div style="width:40px;height:40px;border-radius:10px;background:#1B2A4A;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">2</div><b style="display:block;font-size:18px;margin-top:12px">Зареєструйтеся як батьки</b><p class="muted" style="margin:6px 0 0;font-size:15px">На цьому сайті або в додатку. Реєстрація доступна лише батькам.</p></div>
+        <div style="flex:1 1 260px"><div style="width:40px;height:40px;border-radius:10px;background:#1B2A4A;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">3</div><b style="display:block;font-size:18px;margin-top:12px">Введіть код і увімкніть захист</b><p class="muted" style="margin:6px 0 0;font-size:15px">Створіть дитині email і пароль, а на її телефоні дайте три дозволи, про які попросить Бубо.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap muted" style="padding-top:28px;padding-bottom:28px;font-size:14px">© 2026 Під Крилом · Батьківський контроль для Android</footer>
+
+<script>
+(function () {
+  var url = (window.PK_CONFIG || {}).APK_URL || "#";
+  var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  var dl = document.getElementById("dl");
+  var note = document.getElementById("dl-note");
+  if (ios) {
+    dl.removeAttribute("href");
+    dl.setAttribute("aria-disabled", "true");
+    dl.style.opacity = ".6";
+    dl.lastChild.textContent = " iPhone не підтримується";
+    note.textContent = "На жаль, «Під Крилом» працює лише на Android. Відкрийте цю сторінку на телефоні дитини з Android.";
+  } else {
+    dl.href = url;
+    dl.setAttribute("download", "pid-krylom.apk");
+  }
+})();
+</script>
+</body>
+</html>

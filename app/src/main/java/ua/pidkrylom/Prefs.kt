@@ -1,0 +1,43 @@
+package ua.pidkrylom
+
+import android.content.Context
+import android.os.Build
+
+/** Те, що додаток пам'ятає на телефоні. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("pid_krylom", Context.MODE_PRIVATE)
+
+    /** "parent" або "child"; null — ще не обрано */
+    var mode: String?
+        get() = sp.getString("mode", null)
+        set(v) = sp.edit().putString("mode", v).apply()
+
+    /** Секретний токен телефону дитини */
+    var token: String?
+        get() = sp.getString("token", null)
+        set(v) = sp.edit().putString("token", v).apply()
+
+    var childName: String
+        get() = sp.getString("child_name", "") ?: ""
+        set(v) = sp.edit().putString("child_name", v).apply()
+
+    var code: String
+        get() = sp.getString("code", "") ?: ""
+        set(v) = sp.edit().putString("code", v).apply()
+
+    /** Останні правила з сервера (JSON), щоб працювати й без інтернету */
+    var rulesJson: String?
+        get() = sp.getString("rules", null)
+        set(v) = sp.edit().putString("rules", v).apply()
+
+    fun clearChild() {
+        sp.edit().remove("token").remove("child_name").remove("code").remove("rules").remove("mode").apply()
+    }
+
+    companion object {
+        fun deviceName(): String {
+            val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+            return if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
+        }
+    }
+}

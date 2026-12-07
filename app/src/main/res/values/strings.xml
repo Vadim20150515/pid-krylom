@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Під Крилом</string>
+    <string name="accessibility_description">Бубо стежить за правилами, які встановили батьки: блокує заборонені додатки й сайти, рахує час і блокує телефон, коли батьки цього просять.</string>
+    <string name="admin_description">Дозволяє батькам блокувати телефон і не дає видалити «Під Крилом» без їхнього дозволу.</string>
+</resources>

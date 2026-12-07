@@ -1,0 +1,56 @@
+package ua.pidkrylom
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Виклики функцій бази Supabase (див. supabase/schema.sql). */
+object Api {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    private fun rpc(fn: String, body: JSONObject): JSONObject {
+        val key = BuildConfig.SUPABASE_ANON_KEY
+        val request = Request.Builder()
+            .url("${BuildConfig.SUPABASE_URL}/rest/v1/rpc/$fn")
+            .header("apikey", key)
+            .header("Authorization", "Bearer $key")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $text")
+            return JSONObject(text)
+        }
+    }
+
+    fun register(name: String, device: String): JSONObject =
+        rpc("child_register", JSONObject().put("p_name", name).put("p_device", device))
+
+    fun poll(token: String): JSONObject =
+        rpc("child_poll", JSONObject().put("p_token", token))
+
+    fun report(token: String, usageTodayMin: Int, apps: JSONArray, protectionOk: Boolean): JSONObject =
+        rpc(
+            "child_report",
+            JSONObject()
+                .put("p_token", token)
+                .put("p_usage_today", usageTodayMin)
+                .put("p_apps", apps)
+                .put("p_protection_ok", protectionOk)
+        )
+
+    fun login(email: String, password: String, device: String): JSONObject =
+        rpc(
+            "child_login",
+            JSONObject().put("p_email", email).put("p_password", password).put("p_device", device)
+        )
+}
