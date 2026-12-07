@@ -27,7 +27,7 @@
     apps: [], sites: [], events: [], requests: [],
     authMode: params.get("mode") === "reg" ? "reg" : "login",
     regName: params.get("name") || "", regRole: params.get("role") === "mom" ? "mom" : "dad",
-    authMsg: "", add: null, lock: null, pin: null, guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
+    authMsg: "", add: null, lock: null, pin: null, tipIndex: Math.floor(Math.random() * 12), guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
   };
 
   // ---------- Допоміжні ----------
@@ -307,12 +307,61 @@
     return h + "</div>";
   }
 
+
+  // ---------- Поради від Бубо ----------
+  var GENERAL_TIPS = [
+    "Домовтеся про правила разом з дитиною. Коли дитина розуміє, навіщо ліміт, вона рідше намагається його обійти.",
+    "Телефон краще не брати в ліжко. Нічний режим допоможе, а зарядку можна поставити в іншій кімнаті.",
+    "Будьте прикладом: діти копіюють, скільки часу в телефоні проводять дорослі.",
+    "Позначте навчальні додатки зірочкою «Завжди дозволено», щоб вони не з'їдали час на ігри.",
+    "Раз на тиждень разом подивіться вкладку «Огляд»: де пішло найбільше часу і чи всім підходять правила.",
+    "Хваліть дитину, коли вона сама відкладає телефон до кінця ліміту.",
+    "Коли дитина просить ще часу, читайте повідомлення: іноді причина справді важлива, наприклад домашка.",
+    "Замість повної заборони спробуйте ліміт: 30 хвилин на улюблену гру часто працюють краще.",
+    "У вихідні можна дати більше часу: увімкніть «По днях тижня» у «Лімітах часу».",
+    "Поговоріть з дитиною про безпеку в мережі: не ділитися паролями, адресою і фото з незнайомцями.",
+    "Сайти, які не підходять дитині, додайте у вкладку «Сайти». Вони не відкриються в жодному популярному браузері.",
+    "Нікому не кажіть код батьків. Ним можна дозволити будь-що на телефоні дитини."
+  ];
+
+  /** Поради саме для цієї дитини: що варто налаштувати або на що звернути увагу */
+  function smartTips(k) {
+    var t = [];
+    if (k.last_seen && !k.protection_ok) t.push(["На телефоні " + k.name + " не ввімкнено захист. Відкрийте «Під Крилом» на телефоні дитини й увімкніть три дозволи.", null, null]);
+    if (k.battery != null && k.battery <= 15 && !k.charging) t.push(["Телефон дитини майже розряджений (" + k.battery + "%). Нагадайте поставити його на зарядку.", null, null]);
+    if (!S.hasPin) t.push(["Створіть код батьків: з ним ви дозволяєте нові додатки й додатковий час прямо на телефоні дитини.", "Створити код", "pin-start"]);
+    var top = S.apps.filter(function (a) { return !a.unlimited && !a.limit_min && !a.blocked && a.used_today_min >= 60; })[0];
+    if (top) t.push([top.label + " — уже " + fmtMin(top.used_today_min) + " сьогодні. Можна дати цьому додатку ліміт.", "До додатків", "tab:apps"]);
+    if (!k.daily_limit_min && !k.weekly_limits) t.push(["Денного ліміту ще немає. Почніть з 2–3 годин і подивіться, як піде.", "Налаштувати", "tab:limits"]);
+    if (!k.night_enabled) t.push(["Увімкніть нічний режим, щоб телефон не заважав спати.", "Налаштувати", "tab:limits"]);
+    if (!k.approve_installs) t.push(["Увімкніть «Питати дозволу на нові додатки», щоб знати, що з'являється на телефоні.", "До додатків", "tab:apps"]);
+    if (!k.school_enabled) t.push(["Шкільний час поставить телефон на паузу під час уроків. Перерви можна залишити вільними.", "Налаштувати", "tab:limits"]);
+    if (!k.login_email) t.push(["Створіть дитині email і пароль: з ними вона зможе увійти на новому телефоні.", "Створити", "tab:account"]);
+    return t;
+  }
+
+  function renderTips(k) {
+    var smart = smartTips(k).slice(0, 3);
+    var g = GENERAL_TIPS[S.tipIndex % GENERAL_TIPS.length];
+    var h = '<div class="card stack" style="background:linear-gradient(135deg,rgba(234,240,251,.9),rgba(255,246,229,.9))">' +
+      '<div style="display:flex;align-items:center;gap:12px"><img src="bubo.svg" alt="" width="44" height="44" class="float"><h3 style="font-size:17px">Поради від Бубо</h3></div>';
+    smart.forEach(function (tp) {
+      h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;background:rgba(255,255,255,.8);border-radius:12px;padding:12px 14px">' +
+        '<span style="flex:1 1 260px">' + esc(tp[0]) + "</span>" +
+        (tp[1] ? '<button class="btn small" data-act="tip-go" data-go="' + tp[2] + '">' + tp[1] + "</button>" : "") + "</div>";
+    });
+    h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between"><span style="flex:1 1 260px" class="muted" style="display:flex;gap:8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C27C0E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:3px"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg><span>' + esc(g) + "</span></span>" +
+      '<button class="btn small" data-act="tip-next">Ще порада</button></div></div>';
+    return h;
+  }
+
   var INTROS = {"overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти. ★ «Завжди дозволено» — для навчальних додатків: не входять у ліміт і працюють у шкільний час.", "limits": "Скільки часу на день можна користуватися телефоном (однаково або по днях тижня), шкільний час і нічний режим.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
 
   function renderTab(k) {
     var h = '<div class="muted" style="display:flex;gap:10px;align-items:flex-start;font-size:15px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4C7BD9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>' + (INTROS[S.tab] || "") + "</span></div>";
     if (S.tab === "overview") {
       h += renderRequests(k);
+      h += renderTips(k);
       var blocked = S.apps.filter(function (a) { return a.blocked; }).length;
       h += '<div class="row" style="align-items:stretch">' +
         '<div class="card stat lift"><span class="muted" style="font-size:14px">Сьогодні в телефоні</span><b>' + fmtMin(k.usage_today_min) + '</b><span class="muted" style="font-size:14px">ліміт сьогодні: ' + fmtMin(todayLimit(k)) + "</span></div>" +
@@ -774,6 +823,13 @@
         }
         case "add-start": S.add = { step: 1 }; renderModal(); break;
         case "guide": S.guide = { step: 0 }; renderModal(); break;
+        case "tip-next": S.tipIndex++; S.animate = false; render(); break;
+        case "tip-go": {
+          var go = el.getAttribute("data-go");
+          if (go === "pin-start") { S.pin = true; renderModal(); }
+          else { S.tab = go.slice(4); S.animate = true; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+          break;
+        }
         case "guide-next": S.guide.step++; renderModal(); break;
         case "guide-prev": S.guide.step--; renderModal(); break;
         case "guide-close":

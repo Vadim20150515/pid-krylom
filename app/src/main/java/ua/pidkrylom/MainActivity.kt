@@ -278,8 +278,52 @@ class MainActivity : Activity() {
         col.addView(Ui.label(this, "ⓘ  $text", size = 14f))
     }
 
+    private val kidTips = listOf(
+        "Кожні 20 хвилин подивись у вікно, на щось далеко, секунд 20. Очі скажуть «дякую»!",
+        "Перед сном відклади телефон. Сни без екрана — найкращі.",
+        "Нікому не кажи свої паролі. Навіть найкращому другові.",
+        "Якщо в мережі хтось пише неприємне чи страшне — одразу розкажи батькам. Ти ні в чому не винен(на).",
+        "Не надсилай незнайомим людям фото, адресу чи номер школи.",
+        "Погуляй надворі хоч годину на день. Совенята теж люблять свіже повітря!",
+        "Пий воду і роби паузи. Після гри зроби кілька присідань.",
+        "Потрібно більше часу для домашки? Натисни «Попросити ще часу» і напиши батькам навіщо.",
+        "Хочеш новий додаток? Попроси батьків у вкладці «Обмеження». Так швидше, ніж сперечатися.",
+        "Сідай рівно і тримай телефон на рівні очей, а не на колінах.",
+        "Спробуй сьогодні щось без екрана: малювання, конструктор, книжку чи гру з друзями.",
+        "Залишилось мало часу? Збережи гру заздалегідь, щоб нічого не загубити."
+    )
+    private var tipIndex = (System.currentTimeMillis() / 86_400_000L).toInt()
+
+    private fun tipCard(col: LinearLayout) {
+        val card = Ui.card(this)
+        val text = TextView(this).apply {
+            text = kidTips[Math.floorMod(tipIndex, kidTips.size)]
+            setTextColor(Ui.TEXT); textSize = 15f
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0)
+        }
+        card.addView(TextView(this).apply {
+            text = "Порада від Бубо"; setTextColor(Ui.MUTED); textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        card.addView(text)
+        card.addView(TextView(this).apply {
+            text = "Натисни, щоб побачити ще одну"; setTextColor(Ui.MUTED); textSize = 12f
+            setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
+        })
+        card.isClickable = true
+        card.setOnClickListener {
+            tipIndex++
+            text.animate().alpha(0f).setDuration(120).withEndAction {
+                text.text = kidTips[Math.floorMod(tipIndex, kidTips.size)]
+                text.animate().alpha(1f).setDuration(180).start()
+            }.start()
+        }
+        col.addView(card)
+    }
+
     private fun todayTab(col: LinearLayout, rules: Rules) {
         hint(col, "Скільки часу ти провів(ла) в телефоні сьогодні і в яких додатках. Смужка показує, скільки лишилося до ліміту.")
+        tipCard(col)
         val usage = Usage.todayByApp(this)
         val labels = Usage.launcherApps(this)
         val perApp = labels.keys.map { it to ((usage[it] ?: 0L) / 60_000L).toInt() }
